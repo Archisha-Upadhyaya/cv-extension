@@ -10,13 +10,32 @@ create table public.users (
   updated_at timestamp with time zone default timezone('utc'::text, now()) not null
 );
 
--- 2. Master Profiles table: storing structured resume components and the matching embedding
+-- 2. Master Profiles table: hybrid storage.
+--    Searchable scalars live in real columns; the repeatable, variable-length
+--    resume sections (work[], education[], projects[], skills[], ...) live in a
+--    single strongly-typed JSONB column. JSONB is the right tool for nested
+--    sections — it is only a smell when used for flat scalars.
 create table public.profiles (
   id uuid default gen_random_uuid() primary key,
   user_id uuid references public.users on delete cascade not null,
-  resume_text text, -- Raw parsed resume text
-  parsed_data jsonb, -- Clean key-value pairs (skills, experience, etc.) extracted by Gemini 
-  embedding vector(768), -- Embedding for semantic search (Gemini standard sizes are 768)
+
+  -- Searchable scalar contact/header fields
+  full_name text,
+  email text,
+  phone text,
+  location text,
+  headline text,            -- e.g. "Senior Full-Stack Engineer"
+  links jsonb default '[]'::jsonb,  -- [{ label, url }]  (github, linkedin, portfolio, ...)
+
+  -- Rich structured resume sections. Shape mirrors StructuredResume in
+  -- packages/shared/index.ts:
+  -- { summary, work:[{company,title,location,start_date,end_date,bullets[]}],
+  --   education:[...], skills:[{category,items[]}], projects:[...],
+  --   certifications:[...], achievements:[], languages:[] }
+  resume jsonb default '{}'::jsonb not null,
+
+  resume_text text,         -- flattened plain text of the resume, used for embedding
+  embedding vector(768),    -- Embedding for semantic search (Gemini standard sizes are 768)
   created_at timestamp with time zone default timezone('utc'::text, now()) not null,
   updated_at timestamp with time zone default timezone('utc'::text, now()) not null,
   unique(user_id)
@@ -87,6 +106,7 @@ create policy "Users can update own record" on public.users for update using (au
 
 -- Preferences
 create policy "Users can view own preferences" on public.user_preferences for select using (auth.uid() = user_id);
+create policy "Users can insert own preferences" on public.user_preferences for insert with check (auth.uid() = user_id);
 create policy "Users can update own preferences" on public.user_preferences for update using (auth.uid() = user_id);
 create policy "Admin/Cron can read preferences" on public.user_preferences for select using (auth.role() = 'service_role');
 

@@ -1,8 +1,144 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import { GoogleGenerativeAI, SchemaType, type Schema } from '@google/generative-ai';
+import { emptyParsedResume, type ParsedResume } from '@career-autopilot/shared';
 
 // Initialize Gemini with the server environment variable
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
+
+// Structured-output schema handed to Gemini. Forcing application/json + a schema
+// is far more reliable than asking for JSON in the prompt and regex-matching it.
+const resumeSchema: Schema = {
+  type: SchemaType.OBJECT,
+  properties: {
+    full_name: { type: SchemaType.STRING },
+    email: { type: SchemaType.STRING },
+    phone: { type: SchemaType.STRING },
+    location: { type: SchemaType.STRING, description: 'City, Country if present' },
+    headline: { type: SchemaType.STRING, description: 'Current title / professional headline' },
+    links: {
+      type: SchemaType.ARRAY,
+      items: {
+        type: SchemaType.OBJECT,
+        properties: {
+          label: { type: SchemaType.STRING, description: 'e.g. GitHub, LinkedIn, Portfolio' },
+          url: { type: SchemaType.STRING },
+        },
+        required: ['url'],
+      },
+    },
+    resume: {
+      type: SchemaType.OBJECT,
+      properties: {
+        summary: { type: SchemaType.STRING, description: 'Professional summary / objective' },
+        work: {
+          type: SchemaType.ARRAY,
+          items: {
+            type: SchemaType.OBJECT,
+            properties: {
+              company: { type: SchemaType.STRING },
+              title: { type: SchemaType.STRING },
+              location: { type: SchemaType.STRING },
+              start_date: { type: SchemaType.STRING, description: 'e.g. "Jan 2022"' },
+              end_date: { type: SchemaType.STRING, description: 'e.g. "Present"' },
+              bullets: {
+                type: SchemaType.ARRAY,
+                items: { type: SchemaType.STRING },
+                description: 'Responsibilities/achievements, kept as separate bullet points',
+              },
+            },
+            required: ['company', 'title'],
+          },
+        },
+        education: {
+          type: SchemaType.ARRAY,
+          items: {
+            type: SchemaType.OBJECT,
+            properties: {
+              institution: { type: SchemaType.STRING },
+              degree: { type: SchemaType.STRING },
+              field: { type: SchemaType.STRING },
+              start_date: { type: SchemaType.STRING },
+              end_date: { type: SchemaType.STRING },
+              gpa: { type: SchemaType.STRING },
+              details: { type: SchemaType.ARRAY, items: { type: SchemaType.STRING } },
+            },
+            required: ['institution'],
+          },
+        },
+        skills: {
+          type: SchemaType.ARRAY,
+          description: 'Skills grouped by category, e.g. Languages, Frameworks, Tools',
+          items: {
+            type: SchemaType.OBJECT,
+            properties: {
+              category: { type: SchemaType.STRING },
+              items: { type: SchemaType.ARRAY, items: { type: SchemaType.STRING } },
+            },
+            required: ['category', 'items'],
+          },
+        },
+        projects: {
+          type: SchemaType.ARRAY,
+          items: {
+            type: SchemaType.OBJECT,
+            properties: {
+              name: { type: SchemaType.STRING },
+              description: { type: SchemaType.STRING },
+              url: { type: SchemaType.STRING },
+              tech: { type: SchemaType.ARRAY, items: { type: SchemaType.STRING } },
+              bullets: { type: SchemaType.ARRAY, items: { type: SchemaType.STRING } },
+            },
+            required: ['name'],
+          },
+        },
+        certifications: {
+          type: SchemaType.ARRAY,
+          items: {
+            type: SchemaType.OBJECT,
+            properties: {
+              name: { type: SchemaType.STRING },
+              issuer: { type: SchemaType.STRING },
+              date: { type: SchemaType.STRING },
+            },
+            required: ['name'],
+          },
+        },
+        achievements: {
+          type: SchemaType.ARRAY,
+          items: { type: SchemaType.STRING },
+          description: 'Awards, honors, or standalone accomplishments',
+        },
+        languages: { type: SchemaType.ARRAY, items: { type: SchemaType.STRING } },
+      },
+    },
+  },
+  required: ['full_name', 'email', 'resume'],
+};
+
+// Merge Gemini output onto a fully-populated default so every array/field the UI
+// expects always exists, even when the model omits an empty section.
+function normalize(raw: Partial<ParsedResume>): ParsedResume {
+  const base = emptyParsedResume();
+  const r = raw.resume ?? {};
+  return {
+    full_name: raw.full_name ?? '',
+    email: raw.email ?? '',
+    phone: raw.phone ?? '',
+    location: raw.location ?? '',
+    headline: raw.headline ?? '',
+    links: Array.isArray(raw.links) ? raw.links.filter((l) => l && l.url) : [],
+    resume: {
+      summary: r.summary ?? '',
+      work: r.work ?? base.resume.work,
+      education: r.education ?? base.resume.education,
+      skills: r.skills ?? base.resume.skills,
+      projects: r.projects ?? base.resume.projects,
+      certifications: r.certifications ?? base.resume.certifications,
+      achievements: r.achievements ?? base.resume.achievements,
+      languages: r.languages ?? base.resume.languages,
+    },
+  };
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -11,65 +147,56 @@ export async function POST(request: NextRequest) {
     }
 
     const formData = await request.formData();
-    const file = formData.get('file') as File;
+    const file = formData.get('file') as File | null;
 
     if (!file) {
       return NextResponse.json({ error: 'No file uploaded' }, { status: 400 });
     }
 
-    // Prepare file data
     const bytes = await file.arrayBuffer();
-    const buffer = Buffer.from(bytes);
-    const base64Data = buffer.toString('base64');
-    
-    // Choose model
-    const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+    const base64Data = Buffer.from(bytes).toString('base64');
 
-    const systemPrompt = `You are a professional resume parser. Your task is to extract structured information from the uploaded resume file and return it as a valid JSON object.
+    const model = genAI.getGenerativeModel({
+      model: 'gemini-2.5-flash',
+      generationConfig: {
+        responseMimeType: 'application/json',
+        responseSchema: resumeSchema,
+      },
+    });
 
-IMPORTANT INSTRUCTIONS:
-1. Extract information accurately from the resume
-2. Return ONLY a valid JSON object with the exact structure shown below
-3. Do not include any markdown formatting, explanations, or additional text
-4. If a field is not found, use an empty string ""
-5. For experience and skills, provide meaningful summaries, not just raw text
+    const systemPrompt = `You are a professional resume parser. Extract structured information from the uploaded resume.
 
-Required JSON structure:
-{
-  "name": "Full name of the person",
-  "email": "Email address", 
-  "phone": "Phone number (formatted nicely)",
-  "experience": "Professional experience summary (2-3 sentences highlighting key roles and achievements)",
-  "skills": "Key technical and professional skills (comma-separated list)",
-  "achievements": "Notable achievements, awards, or accomplishments",
-  "education": "Educational background (degrees, institutions, dates)",
-  "summary": "Professional summary or objective statement"
-}`;
+Rules:
+- Preserve detail. Keep each role's responsibilities/achievements as SEPARATE bullet points — do not collapse them into a single summary.
+- Group skills into sensible categories (e.g. "Languages", "Frameworks", "Tools", "Soft Skills").
+- Capture every distinct job, education entry, project, and certification you find — there is no fixed limit.
+- Leave a field as an empty string or empty array if the information is genuinely absent. Do not invent data.`;
 
-    // Pass file base64 directly to Gemini
     const result = await model.generateContent([
       { text: systemPrompt },
-      {
-        inlineData: {
-          mimeType: file.type,
-          data: base64Data
-        }
-      }
+      { inlineData: { mimeType: file.type, data: base64Data } },
     ]);
 
     const responseText = result.response.text();
 
-    // Clean markdown
-    let cleanedResponse = responseText.trim();
-    cleanedResponse = cleanedResponse.replace(/```json\n?|\n?```/g, '');
-    cleanedResponse = cleanedResponse.replace(/```\n?|\n?```/g, '');
-
-    const jsonMatch = cleanedResponse.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) {
-      throw new Error('No JSON object found in response');
+    let raw: Partial<ParsedResume>;
+    try {
+      raw = JSON.parse(responseText);
+    } catch {
+      // Fallback: pull the first JSON object out of the response if extra text leaked in.
+      const match = responseText.match(/\{[\s\S]*\}/);
+      if (!match) throw new Error('Model did not return JSON');
+      raw = JSON.parse(match[0]);
     }
 
-    const parsedData = JSON.parse(jsonMatch[0]);
+    const parsedData = normalize(raw);
+
+    if (!parsedData.full_name && !parsedData.email) {
+      return NextResponse.json(
+        { error: 'Could not extract a name or email from this file — is it a resume?' },
+        { status: 422 },
+      );
+    }
 
     return NextResponse.json({ success: true, parsedData });
   } catch (error: any) {

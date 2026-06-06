@@ -62,15 +62,17 @@ export default function PreferencesPage() {
       const keywordArray = keywords.split(',').map((k) => k.trim()).filter(Boolean);
       const locationArray = locations.split(',').map((l) => l.trim()).filter(Boolean);
 
-      const { error: dbError } = await supabase.from('user_preferences').upsert({
-        user_id: user.id,
+      // We use .update() instead of .upsert() because the Row Level Security (RLS) policies 
+      // only allow 'update', and the row is guaranteed to exist because our Supabase trigger 
+      // automatically created it during sign-up!
+      const { error: dbError } = await supabase.from('user_preferences').update({
         search_keywords: keywordArray,
         target_locations: locationArray,
         minimum_salary: minSalary ? parseInt(minSalary, 10) : null,
         cron_time_utc: cronTime,
         is_cron_active: isActive,
         updated_at: new Date().toISOString(),
-      }, { onConflict: 'user_id' });
+      }).eq('user_id', user.id);
 
       if (dbError) throw dbError;
       setSuccess('Preferences saved successfully!');

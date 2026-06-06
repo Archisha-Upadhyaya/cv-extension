@@ -16,11 +16,178 @@ export interface UserPreference {
   updated_at: string;
 }
 
+// ============================================================
+// Structured resume model
+// ------------------------------------------------------------
+// Repeatable, variable-length sections are arrays of objects so we never hit
+// the "limited fields" problem of flat columns (job1, job2, ...). This shape is
+// stored verbatim in profiles.resume (jsonb).
+// ============================================================
+
+export interface ResumeLink {
+  label?: string | null; // e.g. "GitHub", "LinkedIn", "Portfolio"
+  url: string;
+}
+
+export interface WorkExperience {
+  company: string;
+  title: string;
+  location?: string | null;
+  start_date?: string | null; // free-form, e.g. "Jan 2022"
+  end_date?: string | null; // free-form, e.g. "Present"
+  bullets: string[]; // achievement/responsibility bullet points
+}
+
+export interface Education {
+  institution: string;
+  degree?: string | null; // e.g. "B.Tech"
+  field?: string | null; // e.g. "Computer Science"
+  start_date?: string | null;
+  end_date?: string | null;
+  gpa?: string | null;
+  details?: string[];
+}
+
+export interface Project {
+  name: string;
+  description?: string | null;
+  url?: string | null;
+  tech?: string[]; // technologies used
+  bullets?: string[];
+}
+
+export interface Certification {
+  name: string;
+  issuer?: string | null;
+  date?: string | null;
+}
+
+export interface SkillGroup {
+  category: string; // e.g. "Languages", "Frameworks", "Tools"
+  items: string[];
+}
+
+// The nested sections stored in profiles.resume (jsonb).
+export interface StructuredResume {
+  summary?: string | null; // professional summary / objective
+  work: WorkExperience[];
+  education: Education[];
+  skills: SkillGroup[];
+  projects: Project[];
+  certifications: Certification[];
+  achievements: string[]; // awards, honors, standalone accomplishments
+  languages?: string[]; // spoken languages
+}
+
+// The full payload returned by the resume parser and saved to a profile:
+// scalar header fields + the nested StructuredResume.
+export interface ParsedResume {
+  full_name: string;
+  email: string;
+  phone: string;
+  location: string;
+  headline: string;
+  links: ResumeLink[];
+  resume: StructuredResume;
+}
+
+export function emptyStructuredResume(): StructuredResume {
+  return {
+    summary: '',
+    work: [],
+    education: [],
+    skills: [],
+    projects: [],
+    certifications: [],
+    achievements: [],
+    languages: [],
+  };
+}
+
+export function emptyParsedResume(): ParsedResume {
+  return {
+    full_name: '',
+    email: '',
+    phone: '',
+    location: '',
+    headline: '',
+    links: [],
+    resume: emptyStructuredResume(),
+  };
+}
+
+// Flatten a parsed resume into plain text — the source for the match embedding
+// and a handy fallback for any "copy as text" feature.
+export function flattenResumeText(p: ParsedResume): string {
+  const r = p.resume;
+  const lines: string[] = [];
+
+  if (p.full_name) lines.push(p.full_name);
+  if (p.headline) lines.push(p.headline);
+  const contact = [p.email, p.phone, p.location].filter(Boolean).join(' | ');
+  if (contact) lines.push(contact);
+  if (p.links?.length) lines.push(p.links.map((l) => l.url).join(' | '));
+
+  if (r.summary) lines.push('\nSUMMARY\n' + r.summary);
+
+  if (r.work?.length) {
+    lines.push('\nEXPERIENCE');
+    for (const w of r.work) {
+      const when = [w.start_date, w.end_date].filter(Boolean).join(' - ');
+      lines.push(`${w.title} @ ${w.company}${when ? ` (${when})` : ''}`);
+      for (const b of w.bullets || []) lines.push(`- ${b}`);
+    }
+  }
+
+  if (r.projects?.length) {
+    lines.push('\nPROJECTS');
+    for (const pr of r.projects) {
+      lines.push(`${pr.name}${pr.tech?.length ? ` [${pr.tech.join(', ')}]` : ''}`);
+      if (pr.description) lines.push(pr.description);
+      for (const b of pr.bullets || []) lines.push(`- ${b}`);
+    }
+  }
+
+  if (r.skills?.length) {
+    lines.push('\nSKILLS');
+    for (const s of r.skills) lines.push(`${s.category}: ${s.items.join(', ')}`);
+  }
+
+  if (r.education?.length) {
+    lines.push('\nEDUCATION');
+    for (const e of r.education) {
+      const deg = [e.degree, e.field].filter(Boolean).join(', ');
+      const when = [e.start_date, e.end_date].filter(Boolean).join(' - ');
+      lines.push(`${deg ? deg + ' — ' : ''}${e.institution}${when ? ` (${when})` : ''}`);
+    }
+  }
+
+  if (r.certifications?.length) {
+    lines.push('\nCERTIFICATIONS');
+    for (const c of r.certifications) lines.push([c.name, c.issuer, c.date].filter(Boolean).join(' — '));
+  }
+
+  if (r.achievements?.length) {
+    lines.push('\nACHIEVEMENTS');
+    for (const a of r.achievements) lines.push(`- ${a}`);
+  }
+
+  if (r.languages?.length) lines.push('\nLANGUAGES\n' + r.languages.join(', '));
+
+  return lines.join('\n').trim();
+}
+
 export interface Profile {
   id: string;
   user_id: string;
+  full_name?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  location?: string | null;
+  headline?: string | null;
+  links?: ResumeLink[] | null;
+  resume?: StructuredResume | null;
   resume_text?: string | null;
-  parsed_data?: Record<string, any> | null;
   embedding?: number[] | null; // length 768
   created_at: string;
   updated_at: string;
