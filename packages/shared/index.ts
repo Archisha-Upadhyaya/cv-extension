@@ -10,6 +10,8 @@ export interface UserPreference {
   user_id: string;
   cron_time_utc: string; // e.g., '12:00:00'
   is_cron_active: boolean;
+  apply_mode: 'auto' | 'ask'; // 'auto' = apply immediately; 'ask' = send WhatsApp for approval
+  whatsapp_phone?: string | null; // E.164 format e.g. +14155238886
   search_keywords?: string[] | null;
   target_locations?: string[] | null;
   minimum_salary?: number | null;

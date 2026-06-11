@@ -119,7 +119,7 @@ const resumeSchema: Schema = {
 // expects always exists, even when the model omits an empty section.
 function normalize(raw: Partial<ParsedResume>): ParsedResume {
   const base = emptyParsedResume();
-  const r = raw.resume ?? {};
+  const r = (raw.resume ?? {}) as Partial<ParsedResume['resume']>;
   return {
     full_name: raw.full_name ?? '',
     email: raw.email ?? '',
