@@ -1,0 +1,16 @@
+name: Job digest
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run scheduled digest
+        env:
+          CRON_URL: ${{ secrets.CRON_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          test -n "$CRON_URL" && test -n "$CRON_SECRET"
+          curl --fail --show-error --max-time 70 -H "Authorization: Bearer $CRON_SECRET" "$CRON_URL/api/cron/run"

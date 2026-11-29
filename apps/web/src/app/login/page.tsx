@@ -41,7 +41,7 @@ export default function LoginPage({
         router.push('/dashboard/profile');
         router.refresh();
       }
-    } catch (err: any) {
+    } catch {
       setMessage('Network error during login');
     }
     setLoading(false);
@@ -70,7 +70,7 @@ export default function LoginPage({
         router.push('/dashboard/profile');
         router.refresh();
       }
-    } catch (err: any) {
+    } catch {
       setMessage('Network error during signup');
     }
     setLoading(false);

@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { GoogleGenerativeAI, SchemaType, type Schema } from '@google/generative-ai';
+import { SchemaType, type Schema } from '@google/generative-ai';
 import { emptyParsedResume, type ParsedResume } from '@career-autopilot/shared';
-
-// Initialize Gemini with the server environment variable
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
+import { createClient } from '@/utils/supabase/server';
+import { geminiModel, withGemini } from '@/lib/gemini';
 
 // Structured-output schema handed to Gemini. Forcing application/json + a schema
 // is far more reliable than asking for JSON in the prompt and regex-matching it.
@@ -142,6 +141,9 @@ function normalize(raw: Partial<ParsedResume>): ParsedResume {
 
 export async function POST(request: NextRequest) {
   try {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return NextResponse.json({ error: 'Please sign in' }, { status: 401 });
     if (!process.env.GEMINI_API_KEY) {
       return NextResponse.json({ error: 'Gemini API key is not configured on the server' }, { status: 500 });
     }
@@ -152,17 +154,10 @@ export async function POST(request: NextRequest) {
     if (!file) {
       return NextResponse.json({ error: 'No file uploaded' }, { status: 400 });
     }
+    if (file.size > 5 * 1024 * 1024) return NextResponse.json({ error: 'File must be 5 MB or smaller' }, { status: 400 });
 
     const bytes = await file.arrayBuffer();
     const base64Data = Buffer.from(bytes).toString('base64');
-
-    const model = genAI.getGenerativeModel({
-      model: 'gemini-2.5-flash',
-      generationConfig: {
-        responseMimeType: 'application/json',
-        responseSchema: resumeSchema,
-      },
-    });
 
     const systemPrompt = `You are a professional resume parser. Extract structured information from the uploaded resume.
 
@@ -172,10 +167,12 @@ Rules:
 - Capture every distinct job, education entry, project, and certification you find — there is no fixed limit.
 - Leave a field as an empty string or empty array if the information is genuinely absent. Do not invent data.`;
 
-    const result = await model.generateContent([
+    const result = await withGemini(client => client.getGenerativeModel({
+      model: geminiModel, generationConfig: { responseMimeType: 'application/json', responseSchema: resumeSchema },
+    }).generateContent([
       { text: systemPrompt },
       { inlineData: { mimeType: file.type, data: base64Data } },
-    ]);
+    ]));
 
     const responseText = result.response.text();
 
@@ -199,8 +196,8 @@ Rules:
     }
 
     return NextResponse.json({ success: true, parsedData });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error parsing resume:', error);
-    return NextResponse.json({ error: error.message || 'Failed to parse resume' }, { status: 500 });
+    return NextResponse.json({ error: (error instanceof Error ? error.message : '') || 'Failed to parse resume' }, { status: 500 });
   }
 }

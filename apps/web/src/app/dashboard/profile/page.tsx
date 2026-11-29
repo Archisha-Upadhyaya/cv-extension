@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createClient } from '@/utils/supabase/client';
 import { flattenResumeText, type ParsedResume } from '@career-autopilot/shared';
 import ResumeView from './ResumeView';
@@ -13,6 +13,18 @@ export default function ProfilePage() {
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    async function load() {
+      const db = createClient();
+      const { data: { user } } = await db.auth.getUser();
+      if (!user) return;
+      const { data, error } = await db.from('profiles').select('full_name,email,phone,location,headline,links,resume').eq('user_id', user.id).maybeSingle();
+      if (error) { setError(error.message); return; }
+      if (data) { setParsedData(data as ParsedResume); setSaved(true); }
+    }
+    void load();
+  }, []);
 
   const handleUpload = async () => {
     if (!file) return;
@@ -33,8 +45,8 @@ export default function ProfilePage() {
       if (!res.ok) throw new Error(data.error || 'Failed to parse');
 
       setParsedData(data.parsedData as ParsedResume);
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'An error occurred');
     } finally {
       setIsLoading(false);
     }
@@ -68,8 +80,8 @@ export default function ProfilePage() {
 
       if (dbError) throw dbError;
       setSaved(true);
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'An error occurred');
     } finally {
       setIsSaving(false);
     }

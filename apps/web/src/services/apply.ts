@@ -1,3 +1,5 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+
 // Application submission service.
 // Currently supports: email-to-company (via Resend).
 // Wellfound/LinkedIn form-fill requires a headless browser (Playwright) and
@@ -9,7 +11,7 @@
 //   3. Set RESEND_API_KEY and RESEND_FROM_EMAIL in env vars
 
 export async function submitApplication(
-  supabase: any,
+  supabase: SupabaseClient,
   userId: string,
   job: { id: string; title: string; company: string; url: string; description?: string },
   coverLetter: string

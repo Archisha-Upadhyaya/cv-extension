@@ -30,10 +30,10 @@ export async function POST(request: NextRequest) {
       session: data.session,
       message: 'Signup successful'
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('Signup error:', err);
     return NextResponse.json(
-      { error: err.message || 'Internal server error' },
+      { error: (err instanceof Error ? err.message : '') || 'Internal server error' },
       { status: 500 }
     );
   }

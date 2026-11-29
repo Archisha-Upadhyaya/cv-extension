@@ -31,10 +31,10 @@ export async function POST(request: NextRequest) {
       user: data.user,
       session: data.session
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('Login error:', err);
     return NextResponse.json(
-      { error: err.message || 'Internal server error' },
+      { error: (err instanceof Error ? err.message : '') || 'Internal server error' },
       { status: 500 }
     );
   }
