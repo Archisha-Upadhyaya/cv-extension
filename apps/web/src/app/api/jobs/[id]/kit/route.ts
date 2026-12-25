@@ -1,9 +1,19 @@
 import { buildKit, kitOf, loadResume, updateKit } from '@/lib/applications';
 import { cleanSubject, hasPlaceholder, httpUrl, needsLink, type Kit } from '@/lib/kit';
+import { coerceParsedResume } from '@career-autopilot/shared';
 import { withJob } from '@/lib/jobRequest';
 
 export const maxDuration = 60;
 type Context = { params: Promise<{ id: string }> };
+
+/** The application, for the resume editor. */
+export function GET(_request: Request, { params }: Context) {
+  return withJob(params, async ({ match }) => {
+    const current = kitOf(match);
+    if (!current) return Response.json({ error: 'This job has no application yet' }, { status: 404 });
+    return Response.json({ kit: current.kit, title: match.title, company: match.company, editable: current.app.status === 'draft' });
+  });
+}
 
 /** Writes (or rewrites) the intro, tailored resume and answers. */
 export function POST(_request: Request, { params }: Context) {
@@ -27,6 +37,12 @@ export function PATCH(request: Request, { params }: Context) {
     const link = typeof body.link === 'string' ? httpUrl(body.link.trim().slice(0, 1000)) : null;
     if (link === '' && String(body.link).trim()) return Response.json({ error: 'Enter a full link, starting with https://' }, { status: 400 });
 
+    if (body.resume !== undefined) {
+      const resume = coerceParsedResume(body.resume);
+      if (!resume || JSON.stringify(resume).length > 200_000) return Response.json({ error: 'This is not a valid resume.' }, { status: 400 });
+      if (current.app.status !== 'draft') return Response.json({ error: 'You have already applied to this job, so its resume can no longer be changed.' }, { status: 409 });
+      return Response.json({ kit: await updateKit(db, current.app.id, (kit, status) => (status === 'draft' ? { ...kit, resume } : null)) });
+    }
     if (body.retrySend === true) {
       const { send } = current.kit;
       if (send.state !== 'sending' || Date.now() - Date.parse(send.at || '') < 2 * 60_000) return Response.json({ error: 'This application is still being sent. Wait two minutes.' }, { status: 409 });

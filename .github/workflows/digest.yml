@@ -13,7 +13,7 @@ concurrency:
 jobs:
   digest:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     env:
       CRON_URL: ${{ secrets.CRON_URL }}
       CRON_SECRET: ${{ secrets.CRON_SECRET }}
@@ -39,6 +39,14 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      - name: Keep the LaTeX files between runs
+        uses: actions/cache@v4
+        if: env.CRON_URL == '' && env.HAS_APP_ENV == 'true'
+        with:
+          path: |
+            apps/web/.latex
+            ~/.cache/tectonic
+          key: latex-${{ runner.os }}-${{ hashFiles('apps/web/scripts/install-latex.mjs', 'apps/web/latex/resume.tex') }}
       - name: Run the digest
         if: env.CRON_URL == '' && env.HAS_APP_ENV == 'true'
         env:
@@ -47,4 +55,5 @@ jobs:
           printf '%s\n' "$APP_ENV" > apps/web/.env.local
           unset APP_ENV
           pnpm install --frozen-lockfile --filter @career-autopilot/web...
+          pnpm --filter @career-autopilot/web run latex:install
           pnpm --filter @career-autopilot/web run digest

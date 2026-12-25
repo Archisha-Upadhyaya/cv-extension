@@ -43,3 +43,6 @@ next-env.d.ts
 
 # local email previews
 .outbox/
+
+# LaTeX engine, installed by scripts/install-latex.mjs
+.latex/

@@ -8,7 +8,7 @@ const job = { id: '1', title: 'Dev', company: 'Acme', url: 'https://example.com/
 
 test('every job has its link, TL;DR and reason; model text is escaped', () => {
   const d = buildDigest([job], [], 'https://app.test', '2026-12-23');
-  for (const part of ['Found in: r/forhire, "[Hiring] Dev"', 'https://example.com/p', 'TL;DR: Build a', 'Why it fits you: You built one', 'Required: Video intro (needs you)', 'https://app.test/dashboard/jobs?job=1']) assert.ok(d.text.includes(part), part);
+  for (const part of ['Found in: r/forhire, "[Hiring] Dev"', 'https://example.com/p', 'TL;DR: Build a', 'Why it fits you: You built one', 'Required: Video intro (needs you)', 'https://app.test/dashboard/jobs/1']) assert.ok(d.text.includes(part), part);
   assert.ok(d.html.includes('&lt;b&gt;shop') && !d.html.includes('<b>shop'));
   assert.ok(d.html.includes('https://mail.google.com/mail/?a=1&amp;b=2'));
 });

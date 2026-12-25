@@ -1,6 +1,8 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
+import type { Account } from './data';
 import { applicationBody, isOpen, needsLink, pasteText, redditComposeUrl, resumeText, type Kit, type Requirement } from '@/lib/kit';
 
 export type JobStatus = 'new' | 'reviewed' | 'rejected' | 'applied';
@@ -42,13 +44,14 @@ function LinkField({ value, label, onSave }: { value: string; label: string; onS
   </div>;
 }
 
-export default function JobCard({ job, open, applyBlocker, applyFrom, googleDrafts, onChange, onStatus }: {
-  job: Job; open: boolean; applyBlocker: string | null; applyFrom: string; googleDrafts: boolean; onChange: () => Promise<void>; onStatus: (id: string, status: JobStatus) => Promise<void>;
+export default function JobCard({ job, full = false, resumeUnsaved = false, account: { applyBlocker, applyFrom, googleDrafts }, onChange, onStatus }: {
+  job: Job; full?: boolean; resumeUnsaved?: boolean; account: Account; onChange: () => Promise<void>; onStatus: (id: string, status: JobStatus) => Promise<void>;
 }) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const [unsaved, setUnsaved] = useState<string[]>([]);
-  const onDirty = (label: string, dirty: boolean) => setUnsaved(list => [...list.filter(l => l !== label), ...(dirty ? [label] : [])]);
+  const [texts, setTexts] = useState<string[]>([]);
+  const unsaved = resumeUnsaved ? [...texts, 'the resume'] : texts;
+  const onDirty = (label: string, dirty: boolean) => setTexts(list => [...list.filter(l => l !== label), ...(dirty ? [label] : [])]);
   const { kit, job_postings: posting } = job;
 
   async function call(name: string, path: string, method: string, body?: unknown): Promise<boolean> {
@@ -104,6 +107,7 @@ export default function JobCard({ job, open, applyBlocker, applyFrom, googleDraf
           <div className="mt-3"><EditableText key={kit.message} label="Intro message" value={kit.message} rows={10} onDirty={onDirty} onSave={message => patch({ message })} /></div>
         </>}
         {item.type === 'resume' && <button type="button" className={primary} onClick={downloadResume}>Download tailored resume (PDF)</button>}
+        {item.type === 'resume' && kit?.built && !applied && <a className={`${button} inline-block ml-2`} href="#resume">Edit this resume</a>}
         {item.type === 'resume' && kit && <span className="ml-2"><CopyButton text={resumeText(kit)} label="Copy resume as text" /></span>}
         {!isIntro && item.type !== 'resume' && <>
           {item.type === 'video_intro' && <p className="text-xs text-[#5d7466] mb-1">Speech to read on camera:</p>}
@@ -118,7 +122,7 @@ export default function JobCard({ job, open, applyBlocker, applyFrom, googleDraf
 
   return <article id={`job-${job.id}`} className="bg-white border border-[#e0e7de] rounded-xl p-5 scroll-mt-6">
     <div className="flex justify-between gap-3">
-      <h2 className="font-semibold text-lg">{job.title} · {job.company}</h2>
+      {full ? <h1 className="font-bold text-2xl">{job.title} · {job.company}</h1> : <h2 className="font-semibold text-lg"><Link href={`/dashboard/jobs/${job.id}`} target="_blank" className="hover:underline">{job.title} · {job.company}</Link></h2>}
       {kit && <span className="text-sm font-bold whitespace-nowrap text-[#37694c]">{kit.fitScore}% fit</span>}
     </div>
     <p className="text-sm text-[#5d7466]"><strong>{posting?.raw?.channel || posting?.source || 'Earlier match'}</strong>{posting?.raw?.title && ` · “${posting.raw.title.slice(0, 120)}”`} · Posted {posting?.posted_at ? new Date(posting.posted_at).toLocaleDateString() : 'date unknown'}{facts && ` · ${facts}`}</p>
@@ -127,6 +131,7 @@ export default function JobCard({ job, open, applyBlocker, applyFrom, googleDraf
     {!!kit?.gaps.length && <p className="mt-2 text-sm"><strong>Not on your resume:</strong> {kit.gaps.join('; ')}</p>}
     {!!kit?.redFlags.length && <p className="mt-2 text-sm text-[#9a3412]"><strong>Be careful:</strong> {kit.redFlags.join('; ')}</p>}
     <div className="flex flex-wrap gap-2 mt-4 items-center">
+      {!full && <Link className={primary} href={`/dashboard/jobs/${job.id}`} target="_blank">Open job: email and resume</Link>}
       <a className={button} href={job.url} target="_blank" rel="noopener noreferrer">Original post</a>
       {!applied && kit?.built && kit.apply.method === 'email' && <button type="button" className={primary} disabled={!!unsaved.length} onClick={() => openEmail(googleDrafts)}>Open email to {kit.apply.email}</button>}
       {!applied && kit?.built && kit.apply.method === 'email' && googleDrafts && <button type="button" className={button} disabled={!!unsaved.length} onClick={() => openEmail(false)}>Open without the file</button>}
@@ -149,18 +154,19 @@ export default function JobCard({ job, open, applyBlocker, applyFrom, googleDraf
     {(kit?.send.state === 'failed' || kit?.send.state === 'held') && kit.send.note && !applied && <p className="text-sm mt-2 text-[#8a6410]">{kit.send.state === 'failed' ? 'Sending failed' : 'Not sent automatically'}: {kit.send.note}</p>}
     {error && <p role="alert" className="text-sm mt-2 text-[#b91c1c]">{error}</p>}
 
-    {kit && <details className="mt-4" open={open}>
-      <summary className="cursor-pointer font-semibold text-sm">Required: {kit.requirements.map(r => r.label).join(', ')}</summary>
+    {kit && !full && <p className="text-sm mt-3"><strong>Required:</strong> {kit.requirements.map(r => `${r.label}${isOpen(r) ? ' (needs you)' : ''}`).join(', ')}</p>}
+    {kit && full && <div className="mt-5">
+      <h3 className="font-semibold">Required: {kit.requirements.map(r => r.label).join(', ')}</h3>
       {kit.apply.instructions && <p className="text-sm mt-3"><strong>How to apply:</strong> {kit.apply.instructions}</p>}
       {kit.built ? <>
         <ul className="space-y-3 mt-3">{kit.requirements.map(requirement)}</ul>
         <div className="flex flex-wrap gap-2 mt-3">
           <CopyButton text={applicationBody(kit)} label="Copy intro and answers" />
           <CopyButton text={pasteText(kit)} label="Copy everything with resume (for Reddit)" />
-          {!applied && <button type="button" className={button} disabled={!!busy} onClick={() => { if (window.confirm('Write this application again? Your edits to the texts will be replaced.')) void call('build', 'kit', 'POST'); }}>{busy === 'build' ? 'Writing…' : 'Write again'}</button>}
+          {!applied && <button type="button" className={button} disabled={!!busy} onClick={() => { if (window.confirm('Write this application again? Your edits to the texts and the resume will be replaced.')) void call('build', 'kit', 'POST'); }}>{busy === 'build' ? 'Writing…' : 'Write again'}</button>}
         </div>
       </> : <button type="button" className={`${primary} mt-3`} disabled={!!busy} onClick={() => call('build', 'kit', 'POST')}>{busy === 'build' ? 'Preparing, about 15 seconds…' : 'Prepare intro and tailored resume'}</button>}
-    </details>}
-    <details className="mt-3"><summary className="cursor-pointer text-sm">Full post</summary><p className="whitespace-pre-wrap text-sm mt-2 break-words">{posting?.description || 'The post has no text. Open the original.'}</p></details>
+    </div>}
+    {full && <details className="mt-4"><summary className="cursor-pointer text-sm">Full post</summary><p className="whitespace-pre-wrap text-sm mt-2 break-words">{posting?.description || 'The post has no text. Open the original.'}</p></details>}
   </article>;
 }

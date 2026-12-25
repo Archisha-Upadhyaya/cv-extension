@@ -1,6 +1,6 @@
 'use client';
 
-import type { ParsedResume } from '@career-autopilot/shared';
+import { withoutBold, type ParsedResume } from '@career-autopilot/shared';
 
 // A clean, read-only resume layout — replaces the old raw key/value (JSON-ish) dump.
 // Empty sections are simply skipped so sparse resumes still look intentional.
@@ -79,7 +79,7 @@ export default function ResumeView({ data }: { data: ParsedResume }) {
                 {w.bullets?.length > 0 && (
                   <ul className="mt-1 list-disc list-outside ml-5 space-y-1 text-sm">
                     {w.bullets.map((b, j) => (
-                      <li key={j}>{b}</li>
+                      <li key={j}>{withoutBold(b)}</li>
                     ))}
                   </ul>
                 )}
@@ -102,7 +102,7 @@ export default function ResumeView({ data }: { data: ParsedResume }) {
                     </a>
                   )}
                 </div>
-                {p.description && <p className="text-sm">{p.description}</p>}
+                {p.description && <p className="text-sm">{withoutBold(p.description)}</p>}
                 {p.tech && p.tech.length > 0 && (
                   <div className="mt-1 flex flex-wrap gap-1">
                     {p.tech.map((t, j) => (
@@ -115,7 +115,7 @@ export default function ResumeView({ data }: { data: ParsedResume }) {
                 {p.bullets && p.bullets.length > 0 && (
                   <ul className="mt-1 list-disc list-outside ml-5 space-y-1 text-sm">
                     {p.bullets.map((b, j) => (
-                      <li key={j}>{b}</li>
+                      <li key={j}>{withoutBold(b)}</li>
                     ))}
                   </ul>
                 )}
@@ -192,7 +192,7 @@ export default function ResumeView({ data }: { data: ParsedResume }) {
         <Section title="Achievements">
           <ul className="list-disc list-outside ml-5 space-y-1 text-sm">
             {r.achievements.map((a, i) => (
-              <li key={i}>{a}</li>
+              <li key={i}>{withoutBold(a)}</li>
             ))}
           </ul>
         </Section>

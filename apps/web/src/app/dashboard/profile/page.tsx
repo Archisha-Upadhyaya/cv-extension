@@ -1,13 +1,13 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { createClient } from '@/utils/supabase/client';
-import { coerceParsedResume, flattenResumeText, type ParsedResume } from '@career-autopilot/shared';
+import Link from 'next/link';
+import type { ParsedResume } from '@career-autopilot/shared';
+import { loadProfile, saveProfile } from '@/lib/profileClient';
 import GitHubImport from './GitHubImport';
 import ResumeView from './ResumeView';
 
 export default function ProfilePage() {
-  const supabase = createClient();
   const [file, setFile] = useState<File | null>(null);
   const [parsedData, setParsedData] = useState<ParsedResume | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -17,16 +17,10 @@ export default function ProfilePage() {
 
   useEffect(() => {
     async function load() {
-      const db = createClient();
-      const { data: { user } } = await db.auth.getUser();
-      if (!user) return;
-      await fetch('/api/me'); // restores the account rows that a profile needs
-      const { data, error } = await db.from('profiles').select('*').eq('user_id', user.id).maybeSingle();
-      if (error) { setError(error.message); return; }
-      const resume = coerceParsedResume(data?.parsed_data ?? data);
+      const resume = await loadProfile();
       if (resume) { setParsedData(resume); setSaved(true); }
     }
-    void load();
+    load().catch(e => setError(e instanceof Error ? e.message : 'Your profile could not be loaded'));
   }, []);
 
   const handleUpload = async () => {
@@ -55,44 +49,12 @@ export default function ProfilePage() {
     }
   };
 
-  const saveProfile = async (parsedData: ParsedResume): Promise<boolean> => {
+  const save = async (resume: ParsedResume): Promise<boolean> => {
     setIsSaving(true);
     setError('');
     try {
-      const { data: userData, error: authError } = await supabase.auth.getUser();
-      if (authError || !userData?.user) throw new Error('Not authenticated');
-
-      let { error: dbError } = await supabase.from('profiles').upsert(
-        {
-          user_id: userData.user.id,
-          full_name: parsedData.full_name,
-          email: parsedData.email,
-          phone: parsedData.phone,
-          location: parsedData.location,
-          headline: parsedData.headline,
-          links: parsedData.links,
-          resume: parsedData.resume,
-          resume_text: flattenResumeText(parsedData),
-          updated_at: new Date().toISOString(),
-          // Vector embedding generation is handled separately (Edge function on the
-          // saved resume_text) so the match pipeline can run server-side.
-        },
-        { onConflict: 'user_id' },
-      );
-
-      // Older installations store the complete parsed resume in parsed_data.
-      if (dbError?.code === 'PGRST204' && /column/i.test(dbError.message)) {
-        const legacy = await supabase.from('profiles').upsert({
-          user_id: userData.user.id,
-          parsed_data: parsedData,
-          resume_text: flattenResumeText(parsedData),
-          updated_at: new Date().toISOString(),
-        }, { onConflict: 'user_id' });
-        dbError = legacy.error;
-      }
-
-      if (dbError) throw new Error(dbError.message);
-      setParsedData(parsedData);
+      await saveProfile(resume);
+      setParsedData(resume);
       setSaved(true);
       return true;
     } catch (err: unknown) {
@@ -117,7 +79,7 @@ export default function ProfilePage() {
         <input
           aria-label="Choose a resume file"
           type="file"
-          accept=".pdf,.docx,.txt"
+          accept=".pdf,.docx,.txt,.tex"
           onChange={(e) => {
             setFile(e.target.files?.[0] || null);
             setSaved(false);
@@ -132,24 +94,24 @@ export default function ProfilePage() {
           {isLoading ? 'Analyzing…' : 'Analyze resume'}
         </button>
       </div>
-      <div className="profile-hint">Supported formats: PDF, DOCX, or TXT</div>
+      <div className="profile-hint">Supported formats: PDF, DOCX, TXT, or TEX (Overleaf)</div>
       </div>
 
       {error && <div className="text-red-500 mb-4 font-semibold">{error}</div>}
 
-      {parsedData && <GitHubImport resume={parsedData} onSave={saveProfile} />}
+      {parsedData && <GitHubImport resume={parsedData} onSave={save} />}
 
       {parsedData && (
         <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-6 bg-gray-50 dark:bg-zinc-800">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-xl font-semibold text-gray-900 dark:text-white">Extracted Profile</h2>
-            <span className="text-xs text-gray-500 dark:text-gray-400">Review before saving</span>
+            {saved ? <Link href="/dashboard/resume" className="bg-[#214e3f] text-white rounded-md px-4 py-2 text-sm font-semibold">Edit my resume</Link> : <span className="text-xs text-gray-500 dark:text-gray-400">Review before saving</span>}
           </div>
 
           <ResumeView data={parsedData} />
 
           <button
-            onClick={() => saveProfile(parsedData)}
+            onClick={() => save(parsedData)}
             disabled={isSaving}
             className="mt-6 w-full bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-6 rounded disabled:opacity-50"
           >

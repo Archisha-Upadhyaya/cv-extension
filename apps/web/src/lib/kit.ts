@@ -1,7 +1,7 @@
 // The application kit: everything needed to apply to one job. It is stored in applications.resume_used (jsonb).
 // This module has no server or framework imports, so the browser and the tests can use it too.
 import { SchemaType, type Schema } from '@google/generative-ai';
-import { flattenResumeText, type ParsedResume } from '@career-autopilot/shared';
+import { flattenResumeText, withoutBold, type ParsedResume } from '@career-autopilot/shared';
 
 export const REQUIREMENT_TYPES = ['intro', 'resume', 'cover_letter', 'portfolio', 'video_intro', 'work_sample', 'rate', 'availability', 'question', 'other'] as const;
 export type RequirementType = (typeof REQUIREMENT_TYPES)[number];
@@ -96,7 +96,7 @@ Fields:
 - hiring: true only if the author is offering paid work. False for people seeking work or advertising their own services.
 - title, company, location, salary: from the post; null when not stated. title is the role, not the post headline. If several roles are listed, pick the one that fits the candidate best.
 - tldr: one or two sentences: what the work is, for whom, and the pay if stated.
-- fit_reason: one or two sentences addressed to the candidate as "you", naming the specific resume experience that matches this role. Be honest if the match is weak.
+- fit_reason: one or two sentences addressed to the candidate as "you", naming the specific resume experience that matches this role. Prefer the project or job closest to what this company does, and write its name exactly as on the resume. Be honest if the match is weak.
 - fit_score: 0-100 match between resume and role. Below 25 means a different profession. Lower it when location or work-authorisation rules exclude the candidate.
 - gaps: stated requirements the resume does not show.
 - red_flags: signs of a scam or unpaid work, such as upfront fees, requests for bank or identity details, or pay that is implausible. Empty when there are none.
@@ -188,11 +188,12 @@ export const kitSchema: Schema = {
   properties: {
     subject: { type: S.STRING }, contact_name: { type: S.STRING }, message: { type: S.STRING }, headline: { type: S.STRING }, summary: { type: S.STRING },
     work: { type: S.ARRAY, items: { type: S.OBJECT, properties: { index: { type: S.INTEGER }, bullets: { type: S.ARRAY, items: { type: S.STRING } } }, required: ['index', 'bullets'] } },
+    projects: { type: S.ARRAY, items: { type: S.OBJECT, properties: { index: { type: S.INTEGER }, description: { type: S.STRING } }, required: ['index', 'description'] } },
     project_order: { type: S.ARRAY, items: { type: S.INTEGER } },
     skills: { type: S.ARRAY, items: { type: S.OBJECT, properties: { category: { type: S.STRING }, items: { type: S.ARRAY, items: { type: S.STRING } } }, required: ['category', 'items'] } },
     answers: { type: S.ARRAY, items: { type: S.OBJECT, properties: { index: { type: S.INTEGER }, content: { type: S.STRING }, needs_user: { type: S.BOOLEAN } }, required: ['index', 'content', 'needs_user'] } },
   },
-  required: ['subject', 'contact_name', 'message', 'headline', 'summary', 'work', 'project_order', 'skills', 'answers'],
+  required: ['subject', 'contact_name', 'message', 'headline', 'summary', 'work', 'projects', 'project_order', 'skills', 'answers'],
 };
 
 export type JobInfo = { title: string; company: string; channel: string; direct: boolean };
@@ -217,21 +218,25 @@ Truthfulness rules, which override everything else:
 
 Write:
 - subject: the email subject, only used when the post demands a certain format. Follow that format.
-- contact_name: the first name of the person to write to, if the post gives one, otherwise empty.
+- contact_name: the real first name of the person to write to, if the post gives one, otherwise empty. Never a username, an email name or a company name.
 - message: the main part of the application, 110-160 words, first person, plain text, in three short paragraphs with a blank line between them. The employer does not know the candidate and is reading a cold application. The greeting, this opening line and the sign-off are added automatically, so do not write them or repeat them: "${openingLine(job, resume.full_name)}"
   Paragraph 1, interest (one or two sentences): continue from the opening line. Say who the candidate is professionally, such as their current role or studies, and what about this company's product or this role makes them want it.
-  Paragraph 2, fit (three or four sentences): why they are a strong match. Name the one or two most relevant things they built or did, with the result, and connect each to something the post asks for. Write full, concrete sentences an employer can check against the resume.
+  Paragraph 2, fit (three or four sentences): why they are a strong match, using the EVIDENCE below. Lead with the strongest item, say what it does, what the candidate built in it and with which of the technologies the post names, and connect it to something the post asks for. Give a project's name exactly, followed by its link in round brackets if it has one. A project in the same field or with the same technology matters more than an internship in another field; add one internship only if it supports the point. Leave out anything unrelated to this job, such as a game for a company that does not make games. Write full, concrete sentences an employer can check against the resume.
   Paragraph 3, close (three sentences): one sentence stating with quiet confidence why they would be a great choice for this particular role, resting on paragraph 2; one saying which specific part of this job they are most keen to get into and learn from, put positively: never write that they have not done, lack or are new to something; ${job.direct ? 'that the resume is included below' : 'that the resume is attached'}; and a polite request for a call or an interview.
   Tone: a professional job application by an early-career candidate. Polite, warm, very interested, and confident that they are the right person. Curious and ready to take on new things. Not a chat message and not a stiff cover letter: no slang, no fragments, no jokes, no exclamation marks in a row, no begging and no apology for being early in their career. If the resume shows a senior career, do not call the candidate early-career.
   Every sentence must make sense only for this job and this candidate. Do not open a paragraph with a dangling phrase such as "Working on ...". Do not invent feelings with a history or outside knowledge ("I've been following", "I use your product"), and do not judge the employer's idea ("sounds like a great problem"). Do not mention call lengths or dates.
-  Avoid: "aligns with", "leverage", "passionate", "proven track record", "thrive", "caught my eye", "exactly what I've been looking for", "robust", "jump in", "fits right into", "ship code", "strong technical foundation", "eager to bring", "eager to contribute", "directly aligning", "fast-paced environment", "how my background fits", "end-to-end ownership".
+  Avoid: "aligns with", "leverage", "passionate", "proven track record", "thrive", "caught my eye", "exactly what I've been looking for", "robust", "jump in", "fits right into", "ship code", "strong technical foundation", "eager to bring", "eager to contribute", "directly aligning", "fast-paced environment", "how my background fits", "end-to-end ownership", "extensive experience", "demonstrating the", "from day one".
   Never mention rate, notice period, start date or availability here, and never use a [placeholder] here: those belong in answers, and only if the post asks for them.
-- headline and summary: for the tailored resume; two or three sentences of summary.
-- work: for each work entry (by index), its bullets reworded and reordered so the most relevant come first. Return as many bullets as the original has, and keep every fact and number as it is.
+- headline: at most five words, such as "Full-Stack Developer" or "React and Node.js Developer". Only a title the resume supports; never the job's own title if the candidate has not held it, and no | or lists.
+- summary: for the resume, written for this job and not a general introduction. The summary has two or three sentences and names the strongest item of EVIDENCE and the technologies from the post that the candidate really has.
+- work: for each work entry (by index), its bullets reworded and reordered so the most relevant come first. Return exactly as many bullets as the original has: a single long paragraph stays a single paragraph. Keep every fact and number as it is.
+- projects: for the five most relevant projects (by index), the description reworded so that what matters for this job comes first, at least as long as the original and with every fact kept.
 - project_order: project indexes, most relevant first.
-- skills: the resume's skills regrouped, most relevant first. No new skills.
+- In the resume parts, text between ** is bold: keep ** around the key figures and results, and use it nowhere else. Never use ** in the message, the subject or the answers.
+- skills: the resume's skill groups under their own names, the most relevant group and skills first. No new skills.
 - answers: one entry for each REQUIRED item (by index), except types intro and resume. cover_letter: a full letter of up to 250 words in the same tone, opening with the role applied for. portfolio: the matching links from the resume. video_intro: a speech to read aloud on camera, sized to the length the post asks for (default 60 seconds, about 140 words), in natural spoken English, with no stage directions. work_sample: a short plan for making it. Others: the answer itself.
 
+EVIDENCE: ${evidenceNote(kit, resume)}
 REQUIRED ITEMS: ${JSON.stringify(asks)}
 RESUME: ${JSON.stringify(source).slice(0, 60000)}
 
@@ -240,7 +245,46 @@ POST BODY:
 ${post.body.slice(0, 8000)}`;
 }
 
-const numbers = (text: string) => text.match(/\d+(?:[.,]\d+)*/g) || [];
+const shortName = (project: { name: string }) => project.name.split(/:| - | – /)[0].trim();
+const namePattern = (name: string) => new RegExp(`(?<![\\p{L}\\d])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[-\s]+/g, '[-\\s]*')}(?![\\p{L}\\d])`, 'iu');
+
+/** The projects (by index) that were given as the reason for this match, in the order they were named. At most two. */
+export function keyProjects(kit: Kit, resume: ParsedResume): number[] {
+  return resume.resume.projects.map((p, index) => ({ index, at: shortName(p).length > 2 ? kit.fit.search(namePattern(shortName(p))) : -1 }))
+    .filter(p => p.at >= 0).sort((a, b) => a.at - b.at).slice(0, 2).map(p => p.index);
+}
+
+/** The projects (by index) that a message talks about; the resume sent with it has to show them. */
+const namedProjects = (message: string, resume: ParsedResume) => resume.resume.projects.flatMap((p, i) => (shortName(p).length > 2 && namePattern(shortName(p)).test(message) ? [i] : []));
+
+/** Names of key projects that a message leaves out. */
+export function missingProjects(message: string, kit: Kit, resume: ParsedResume): string[] {
+  return keyProjects(kit, resume).map(i => shortName(resume.resume.projects[i])).filter(name => !namePattern(name).test(message));
+}
+
+function evidenceNote(kit: Kit, resume: ParsedResume): string {
+  const key = keyProjects(kit, resume).map(i => resume.resume.projects[i]);
+  const reason = `The candidate was told this is why the job fits: "${kit.fit}"`;
+  return key.length
+    ? `${reason} The message must therefore name ${key.map(p => `${shortName(p)}${p.url || p.repo ? ` (${p.url || p.repo})` : ''}`).join(' and ')}, before anything else in paragraph 2.`
+    : `${reason} Use the project or job from the resume that is closest to this company's field and the technologies in the post.`;
+}
+
+/** Puts a project's link after its first mention, unless the text already has it. */
+export function linkProjects(message: string, resume: ParsedResume): string {
+  return resume.resume.projects.reduce((text, p) => {
+    const address = p.url || p.repo;
+    const bare = (address || '').replace(/^https?:\/\/|\/$/g, '');
+    if (!bare || shortName(p).length < 3 || text.toLowerCase().includes(bare.toLowerCase())) return text;
+    const found = namePattern(shortName(p)).exec(text);
+    // Never split a possessive or an existing bracket.
+    if (!found || /^(['’]s|["”']?\s*\()/.test(text.slice(found.index + found[0].length))) return text;
+    const end = found.index + found[0].length + (/^["”]/.test(text.slice(found.index + found[0].length)) ? 1 : 0);
+    return `${text.slice(0, end)} (${address})${text.slice(end)}`;
+  }, message);
+}
+
+const numbers = (text: string): string[] => text.match(/\d+(?:[.,]\d+)*/g) || [];
 /** True when every figure in the text also appears in the source, so tailoring cannot introduce a new number. */
 export function numbersSupported(text: string, source: string): boolean {
   const known = new Set(numbers(source));
@@ -249,13 +293,18 @@ export function numbersSupported(text: string, source: string): boolean {
 /** A blank such as [your rate], but not a [link](address). */
 export const hasPlaceholder = (text: string) => /\[[^\]\n]{2,}\](?!\()/.test(text);
 
+/** Rewording may not shorten a text much or lose one of its figures. */
+const keepsFacts = (text: string, original: string) => text.length >= original.length * 0.75 && numbers(original).every(n => numbers(text).includes(n));
+/** The headline shares its line with the phone number, so a long one does not fit the format. */
+export const shortHeadline = (headline: string, fallback: string) => (headline.length <= 40 && !headline.includes('|') ? headline : fallback);
+
 /** A resume shows the projects that matter for the job, not every repository. */
-const MAX_PROJECTS = 6;
+const MAX_PROJECTS = 5;
 
 /** The resume in the form used to judge posts: many projects are shortened so that skills and education still fit. */
 export function screeningText(resume: ParsedResume): string {
   const short = resume.resume.projects.map(p => ({ name: p.name, tech: p.tech, description: (p.description || '').slice(0, 160) }));
-  return flattenResumeText(resume.resume.projects.length > MAX_PROJECTS ? { ...resume, resume: { ...resume.resume, projects: short } } : resume);
+  return flattenResumeText(resume.resume.projects.length > 6 ? { ...resume, resume: { ...resume.resume, projects: short } } : resume);
 }
 
 /** Employers, titles, dates, education and contact details are always copied from the saved resume, never from the model. */
@@ -268,28 +317,40 @@ export function tailorResume(raw: Record<string, unknown>, source: ParsedResume)
   const edits = new Map<number, string[]>();
   for (const item of Array.isArray(raw.work) ? raw.work : []) {
     const entry = (item ?? {}) as Record<string, unknown>;
-    if (typeof entry.index === 'number') edits.set(entry.index, list(entry.bullets, 60, 1000));
+    if (typeof entry.index === 'number') edits.set(entry.index, list(entry.bullets, 60, 3000));
   }
   const work = source.resume.work.map((w, index) => {
     const bullets = edits.get(index) || [];
     const supported = numbersSupported(bullets.join('\n'), JSON.stringify(w));
-    return supported && w.bullets.length && bullets.length >= w.bullets.length ? { ...w, bullets } : w;
+    return supported && w.bullets.length && bullets.length === w.bullets.length && keepsFacts(bullets.join(' '), w.bullets.join(' ')) ? { ...w, bullets } : w;
+  });
+  const described = source.resume.projects.map((p, index) => {
+    const entry = (Array.isArray(raw.projects) ? raw.projects : []).find(e => (e as { index?: unknown } | null)?.index === index) as { description?: unknown } | undefined;
+    const text = str(entry?.description, 3000);
+    const original = p.description || '';
+    return original && keepsFacts(text, original) && numbersSupported(text, JSON.stringify(p)) && !hasPlaceholder(text) ? { ...p, description: text } : p;
   });
   const order = [...new Set((Array.isArray(raw.project_order) ? raw.project_order : []).filter((i): i is number => Number.isInteger(i) && i >= 0 && i < source.resume.projects.length))];
-  const projects = [...order, ...source.resume.projects.map((_, i) => i).filter(i => !order.includes(i))].map(i => source.resume.projects[i]);
+  const projects = [...order, ...source.resume.projects.map((_, i) => i).filter(i => !order.includes(i))].map(i => described[i]);
   // Skills can be regrouped and reordered, but every one must be on the resume, and none may get lost.
   const unused = new Map(source.resume.skills.flatMap(s => s.items).map(s => [s.toLowerCase(), s]));
   const take = (items: string[]) => items.flatMap(s => { const known = unused.get(s.toLowerCase()); unused.delete(s.toLowerCase()); return known ? [known] : []; });
-  const skills = [
-    ...(Array.isArray(raw.skills) ? raw.skills : []).map(item => {
-      const group = (item ?? {}) as Record<string, unknown>;
-      return { category: str(group.category, 60) || 'Skills', items: take(list(group.items, 100, 80)) };
-    }),
-    ...source.resume.skills.map(s => ({ category: s.category, items: s.items })),
-  ].map((group, i, all) => (i < all.length - source.resume.skills.length ? group : { ...group, items: take(group.items) })).filter(g => g.items.length);
+  const groups = new Map<string, { category: string; items: string[] }>();
+  const addGroup = (category: string, items: string[]) => {
+    const name = category || 'Skills';
+    const group = groups.get(name.toLowerCase()) ?? { category: name, items: [] };
+    group.items.push(...items);
+    groups.set(name.toLowerCase(), group);
+  };
+  for (const item of Array.isArray(raw.skills) ? raw.skills : []) {
+    const group = (item ?? {}) as Record<string, unknown>;
+    addGroup(str(group.category, 60), take(list(group.items, 100, 80)));
+  }
+  for (const s of source.resume.skills) addGroup(s.category, take(s.items)); // whatever the model left out
+  const skills = [...groups.values()].filter(g => g.items.length);
   return {
     ...source,
-    headline: safe(raw.headline, source.headline, 150),
+    headline: shortHeadline(safe(raw.headline, source.headline, 150), source.headline),
     resume: { ...source.resume, summary: safe(raw.summary, source.resume.summary || '', 900), work, projects: projects.slice(0, MAX_PROJECTS), skills },
   };
 }
@@ -313,33 +374,41 @@ export function letterBody(text: string, name: string): string {
   return /\b(apply(ing)?|application) (for|to)\b/i.test(first) && body.length > first.length ? body.slice(first.length).trim() : body;
 }
 
+/** The opening line is added by the app; remove it, or part of it, when the model wrote it as well. */
+export function dropRepeatedOpening(body: string, opening: string): string {
+  let text = body;
+  for (const sentence of [opening, ...opening.split(/(?<=\.)\s+(?=I saw )/)]) text = text.split(sentence).join('');
+  return text.replace(/^[ \t]+/gm, '').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 export function completeKit(raw: Record<string, unknown>, kit: Kit, source: ParsedResume, job: JobInfo): Kit {
   const answers = new Map<number, Record<string, unknown>>();
   for (const item of Array.isArray(raw.answers) ? raw.answers : []) {
     const entry = (item ?? {}) as Record<string, unknown>;
     if (typeof entry.index === 'number') answers.set(entry.index, entry);
   }
-  const draft = str(raw.message, 4000);
+  const draft = withoutBold(str(raw.message, 4000));
   if (!draft) throw new Error('The model did not write an intro');
   const contact = str(raw.contact_name, 40).replace(/[^\p{L}\p{M}' .-]/gu, '').trim();
   const greeting = contact ? `Hi ${contact},` : job.company && job.company !== 'Unknown' ? `Hi ${job.company} team,` : 'Hello,';
-  const body = letterBody(draft, source.full_name);
+  const body = linkProjects(dropRepeatedOpening(letterBody(draft, source.full_name), openingLine(job, source.full_name)), source);
   const message = [greeting, `${openingLine(job, source.full_name)}\n\n${body}`, `Best regards,${source.full_name ? `\n${source.full_name}` : ''}`].join('\n\n');
   const requirements = kit.requirements.map((r, index): Requirement => {
     if (r.type === 'intro') return { ...r, needsUser: hasPlaceholder(message) };
     if (r.type === 'resume') return r;
     const answer = answers.get(index);
-    const content = str(answer?.content, 5000);
+    const content = withoutBold(str(answer?.content, 5000));
     return { ...r, content, needsUser: needsLink(r.type) || !content || answer?.needs_user === true || hasPlaceholder(content) };
   });
   // The post's own subject rules win; otherwise the subject says plainly what this is.
   const ownFormat = /subject/i.test([kit.apply.instructions, ...kit.requirements.map(r => r.detail)].join(' '));
   const asked = cleanSubject(str(raw.subject, 200).replace(/\[\s*(hiring|for hire|task|paid|remote|online)\s*\]\s*/gi, ''));
   const subject = ownFormat && asked ? asked : cleanSubject(['Application for', job.title, source.full_name && `- ${source.full_name}`].filter(Boolean).join(' '));
-  const written: Kit = { ...kit, built: true, requirements, subject, message, resume: tailorResume(raw, source) };
+  const written: Kit = { ...kit, built: true, requirements, subject, message, resume: tailorResume({ ...raw, project_order: [...keyProjects(kit, source), ...namedProjects(body, source), ...(Array.isArray(raw.project_order) ? raw.project_order : [])] }, source) };
   // Only text the model wrote is checked; the opening line is made from the job itself.
   const review = unsupportedFact(`${ownFormat ? subject : ''}\n${applicationBody({ ...written, message: body })}`, source, kit.requirements.map(r => r.detail).join('\n'));
-  return { ...written, review };
+  const missing = missingProjects(body, kit, source);
+  return { ...written, review: missing.length ? `it does not mention ${missing.join(' or ')}, the reason this job fits you` : review };
 }
 
 export const cleanSubject = (value: string) => value.replace(/[\r\n]+/g, ' ').trim().slice(0, 200);

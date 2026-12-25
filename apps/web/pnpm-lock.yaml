@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@career-autopilot/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       next:
         specifier: 16.2.6
         version: 16.2.6(@babel/core@7.29.7)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
@@ -42,6 +45,56 @@ importers:
       typescript:
         specifier: ^5
         version: 5.9.3
+
+  ../..: {}
+
+  ../../../Ai-Interviewer-and-ChatBot: {}
+
+  ../../../Chat-Agent: {}
+
+  ../../../DiagnoEasy/diagnoeasy-api: {}
+
+  ../../../DiagnoEasy/diagnoeasy-app-v2: {}
+
+  ../../../DiagnoEasy/diagnoeasy-nursing-app: {}
+
+  ../../../DiagnoEasy/diagnoweb: {}
+
+  ../../../FinSeva: {}
+
+  ../../../Innovision-2025: {}
+
+  ../../../Med-Aid: {}
+
+  ../../../MedHive-Frontend-1: {}
+
+  ../../../Pharma-AI: {}
+
+  ../../../Pharma-AI-Binary: {}
+
+  ../../../Swift-Prep: {}
+
+  ../../../Zenith-Frontend: {}
+
+  ../../../Zenith-frontend-old: {}
+
+  ../../../adore/adore: {}
+
+  ../../../astra-linens: {}
+
+  ../../../birthday-birthday: {}
+
+  ../../../innovision-2024: {}
+
+  ../../../music-player: {}
+
+  ../../../my-portfolio: {}
+
+  ../../../tt/hogwarts-agent: {}
+
+  ../../packages/shared: {}
+
+  ../extension: {}
 
 packages:
 

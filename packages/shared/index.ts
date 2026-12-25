@@ -38,10 +38,12 @@ export interface WorkExperience {
   start_date?: string | null; // free-form, e.g. "Jan 2022"
   end_date?: string | null; // free-form, e.g. "Present"
   bullets: string[]; // achievement/responsibility bullet points
+  tech?: string[]; // technologies used
 }
 
 export interface Education {
   institution: string;
+  location?: string | null;
   degree?: string | null; // e.g. "B.Tech"
   field?: string | null; // e.g. "Computer Science"
   start_date?: string | null;
@@ -52,8 +54,11 @@ export interface Education {
 
 export interface Project {
   name: string;
+  tagline?: string | null; // e.g. "Full-Stack AI Chrome Extension"
   description?: string | null;
-  url?: string | null;
+  url?: string | null; // where it runs
+  repo?: string | null; // source code
+  period?: string | null; // e.g. "2025" or "2026-Present"
   tech?: string[]; // technologies used
   bullets?: string[];
 }
@@ -62,6 +67,7 @@ export interface Certification {
   name: string;
   issuer?: string | null;
   date?: string | null;
+  kind?: string | null; // e.g. "Online Certification Course"
 }
 
 export interface SkillGroup {
@@ -118,6 +124,9 @@ export function emptyParsedResume(): ParsedResume {
   };
 }
 
+/** Resume texts may mark bold parts as **bold**. */
+export const withoutBold = (text: string) => text.replace(/\*\*/g, '');
+
 // Flatten a parsed resume into plain text — the source for the match embedding
 // and a handy fallback for any "copy as text" feature.
 export function flattenResumeText(p: ParsedResume): string {
@@ -138,13 +147,14 @@ export function flattenResumeText(p: ParsedResume): string {
       const when = [w.start_date, w.end_date].filter(Boolean).join(' - ');
       lines.push(`${w.title} @ ${w.company}${when ? ` (${when})` : ''}`);
       for (const b of w.bullets || []) lines.push(`- ${b}`);
+      if (w.tech?.length) lines.push(`Tech: ${w.tech.join(', ')}`);
     }
   }
 
   if (r.projects?.length) {
     lines.push('\nPROJECTS');
     for (const pr of r.projects) {
-      lines.push(`${pr.name}${pr.tech?.length ? ` [${pr.tech.join(', ')}]` : ''}`);
+      lines.push(`${pr.name}${pr.tagline ? `: ${pr.tagline}` : ''}${pr.tech?.length ? ` [${pr.tech.join(', ')}]` : ''}`);
       if (pr.description) lines.push(pr.description);
       for (const b of pr.bullets || []) lines.push(`- ${b}`);
     }
@@ -176,7 +186,7 @@ export function flattenResumeText(p: ParsedResume): string {
 
   if (r.languages?.length) lines.push('\nLANGUAGES\n' + r.languages.join(', '));
 
-  return lines.join('\n').trim();
+  return withoutBold(lines.join('\n')).trim();
 }
 
 export interface Profile {
@@ -241,7 +251,7 @@ export function coerceParsedResume(value: unknown): ParsedResume | null {
     links: asArray<ResumeLink>(p.links).filter((l) => l.url),
     resume: {
       summary: r.summary ?? '',
-      work: asArray<WorkExperience>(r.work).map((w) => ({ ...w, bullets: asArray<string>(w.bullets) })),
+      work: asArray<WorkExperience>(r.work).map((w) => ({ ...w, bullets: asArray<string>(w.bullets), ...(w.tech ? { tech: asArray<string>(w.tech) } : {}) })),
       education: asArray<Education>(r.education),
       skills: asArray<SkillGroup>(r.skills).map((s) => ({ ...s, items: asArray<string>(s.items) })),
       projects: asArray<Project>(r.projects).map((x) => ({ ...x, tech: asArray<string>(x.tech), bullets: asArray<string>(x.bullets) })),

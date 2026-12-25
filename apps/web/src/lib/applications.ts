@@ -2,8 +2,8 @@ import type { SupabaseClient, User } from '@supabase/supabase-js';
 import { coerceParsedResume, type ParsedResume } from '@career-autopilot/shared';
 import { applicationEmailBlocker, emailTransport, EmailUncertainError, sendEmail } from '@/lib/email';
 import { meteredJson } from '@/lib/usage';
-import { applicationBody, autoApplyBlocker, completeKit, emailInPost, hasPlaceholder, isKit, kitPrompt, kitSchema, readAutopilot, repeatedSentence, openingLine, screeningText, type Kit, type PostInput } from '@/lib/kit';
-import { resumeFileName, resumePdf, UnsupportedTextError } from '@/lib/pdf';
+import { applicationBody, autoApplyBlocker, completeKit, emailInPost, hasPlaceholder, isKit, kitPrompt, missingProjects, kitSchema, readAutopilot, repeatedSentence, openingLine, screeningText, type Kit, type PostInput } from '@/lib/kit';
+import { fitTwoPages, resumeFileName, resumePdf, UnsupportedTextError } from '@/lib/pdf';
 import { runPool } from '@/lib/pool';
 import { findRemovedReddit } from '@/lib/sources';
 
@@ -68,15 +68,24 @@ export async function buildKit(db: SupabaseClient, match: MatchRow, resume: Pars
   const start = kitOf(match);
   if (!start) throw new Error('This job was found by an earlier version of the app and cannot be prepared');
   const job = jobOf(match, start.kit);
-  const raw = await meteredJson(match.user_id, [kitPrompt(postOf(match), resume, start.kit, job)], kitSchema, timeout);
+  const prompt = kitPrompt(postOf(match), resume, start.kit, job);
+  const ends = Date.now() + timeout;
+  let raw = await meteredJson(match.user_id, [prompt], kitSchema, timeout);
+  // The email has to use the experience that makes this job a match. Ask once more if it was left out.
+  const missing = missingProjects(typeof raw.message === 'string' ? raw.message : '', start.kit, resume);
+  if (missing.length && ends - Date.now() > 8000) {
+    raw = await meteredJson(match.user_id, [`${prompt}\n\nYour last answer left out ${missing.join(' and ')}. Paragraph 2 must name and describe it.`], kitSchema, ends - Date.now()).catch(() => raw);
+  }
   const others = await db.from('applications').select('cover_letter_draft').eq('user_id', match.user_id).neq('id', start.app.id).not('cover_letter_draft', 'is', null).order('created_at', { ascending: false }).limit(50);
   if (others.error) throw new Error(others.error.message);
+  // The length does not depend on anything that can change below, so it is measured once, before saving.
+  const fitted = await fitTwoPages(completeKit(raw, start.kit, resume, job).resume!).catch(e => { console.error('Resume length was not checked', e instanceof Error ? e.message : e); return null; });
   return updateKit(db, start.app.id, (kit, status) => {
     // Writing takes a while. Leave the kit alone if it was sent, or prepared by someone else, in the meantime.
     if (status !== 'draft' || (kit.built && !start.kit.built)) return null;
     const next = completeKit(raw, kit, resume, job);
     if (!next.review && repeatedSentence(next.message.replace(openingLine(job, resume.full_name), ''), others.data.map(o => o.cover_letter_draft))) next.review = 'it repeats a sentence from another of your applications';
-    return { ...next, requirements: next.requirements.map((r, i) => ({ ...r, done: kit.requirements[i].done, link: kit.requirements[i].link })) };
+    return { ...next, resume: fitted ?? next.resume, requirements: next.requirements.map((r, i) => ({ ...r, done: kit.requirements[i].done, link: kit.requirements[i].link })) };
   });
 }
 

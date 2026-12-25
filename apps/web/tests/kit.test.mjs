@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { coerceParsedResume } from '../../../packages/shared/index.ts';
-import { applicationBody, letterBody, openingLine, autoApplyBlocker, completeKit, emailInPost, mailComposeUrl, openTodos, pickByQuota, parseAnalysis, readAutopilot, redditComposeUrl, repeatedSentence, tailorResume } from '../src/lib/kit.ts';
+import { applicationBody, shortHeadline, dropRepeatedOpening, keyProjects, linkProjects, missingProjects, letterBody, openingLine, autoApplyBlocker, completeKit, emailInPost, mailComposeUrl, openTodos, pickByQuota, parseAnalysis, readAutopilot, redditComposeUrl, repeatedSentence, tailorResume } from '../src/lib/kit.ts';
 
 const resume = coerceParsedResume({
   full_name: 'Jane Sample', email: 'jane@example.com', headline: 'Web developer',
@@ -115,4 +115,39 @@ test('a sentence reused from another application is noticed', () => {
   const line = 'I built a shift planner for a student cafe and rebuilt it after the first version failed.';
   assert.ok(repeatedSentence(`Hi Ann,\n\n${line} Talk soon?`, [`Hi Bob,\n\nHello there. ${line}`]));
   assert.equal(repeatedSentence(`Hi Ann,\n\n${line}`, ['Hi Bob,\n\nSomething else entirely.']), '');
+});
+
+test('the project that makes the job a match leads the email and the resume', () => {
+  const projects = [{ name: 'Chronicles: Online RPG', url: 'https://rpg.test/' }, { name: 'PharmaAI', url: '' }, { name: 'Swift-Prep', url: 'https://swift-prep.test/' }];
+  const cv = { ...resume, resume: { ...resume.resume, projects } };
+  const kit = parseAnalysis(analysis({ fit_reason: "Your work on 'Swift Prep' matches their education product." }), post).kit;
+  assert.deepEqual(keyProjects(kit, cv), [2]);
+  const make = message => completeKit(written({ message, project_order: [0, 1, 2] }), kit, cv, job);
+  const good = make('I like your product.\n\nI built Swift-Prep, which makes quizzes.');
+  assert.match(good.message, /I built Swift-Prep \(https:\/\/swift-prep\.test\/\), which/);
+  assert.equal(good.review, '');
+  assert.equal(good.resume.resume.projects[0].name, 'Swift-Prep');
+  assert.match(make('I built a game.').review, /does not mention Swift-Prep/);
+  assert.deepEqual(missingProjects('I built a game.', kit, cv), ['Swift-Prep']);
+});
+test('links are added once and never inside a word or possessive', () => {
+  const cv = { resume: { projects: [{ name: 'Zenith', url: 'https://z.test/' }] } };
+  assert.equal(linkProjects('Zenith is mine. Zenith works.', cv), 'Zenith (https://z.test/) is mine. Zenith works.');
+  for (const t of ['See Zenith (https://z.test).', "Zenith's users like it.", 'Zenithal things.']) assert.equal(linkProjects(t, cv), t);
+});
+
+test('an opening line copied by the model is removed', () => {
+  const opening = openingLine({ title: 'Dev', company: 'X', channel: 'Hacker News', direct: false }, 'Jane');
+  assert.equal(dropRepeatedOpening('I saw your post in the "Who is hiring?" thread on Hacker News. I build apps.\n\nMore.', opening), 'I build apps.\n\nMore.');
+  assert.equal(dropRepeatedOpening(`${opening}\n\nI build apps.`, opening), 'I build apps.');
+});
+
+test('rewording cannot lose figures or shrink a text, and headlines stay short', () => {
+  const cv = { ...resume, resume: { ...resume.resume, projects: [{ name: 'A', description: 'Makes quizzes for 300 students in 5 schools every week.' }] } };
+  const tailor = description => tailorResume(written({ projects: [{ index: 0, description }] }), cv).resume.projects[0].description;
+  assert.equal(tailor('Every week it makes quizzes for 300 students in 5 schools.'), 'Every week it makes quizzes for 300 students in 5 schools.');
+  assert.match(tailor('Makes quizzes for students in many schools, every single week.'), /300/);
+  assert.match(tailor('300 students, 5 schools.'), /^Makes quizzes/);
+  assert.equal(shortHeadline('AI Engineer | Full-Stack', 'Developer'), 'Developer');
+  assert.equal(shortHeadline('React and Node.js Developer', 'Developer'), 'React and Node.js Developer');
 });

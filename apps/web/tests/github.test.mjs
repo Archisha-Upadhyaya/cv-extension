@@ -13,7 +13,7 @@ test('only supported facts are kept, and private projects have no link', () => {
   const [s] = parseProjects({ projects: [entry()] }, [repo()], []);
   assert.deepEqual(s.project.tech, ['Next.js', 'TypeScript']);
   assert.deepEqual(s.project.bullets, ['Built it for 3 cafes']);
-  assert.equal(parseProjects({ projects: [entry()] }, [repo({ private: true })], [])[0].project.url, '');
+  assert.equal(parseProjects({ projects: [entry()] }, [repo({ private: true })], [])[0].project.repo, '');
   assert.equal(parseProjects({ projects: [entry({ worth_listing: false })] }, [repo()], []).length, 0);
 });
 test('merging adds new projects and never rewrites known ones', () => {
@@ -21,7 +21,7 @@ test('merging adds new projects and never rewrites known ones', () => {
   const s = parseProjects({ projects: [entry({ same_as: 0 }), entry({ index: 1, name: 'New' })] }, [repo(), repo({ fullName: 'me/new', url: 'https://github.com/me/new' })], resume.resume.projects);
   const out = mergeProjects(resume, s, 'me');
   assert.deepEqual(out.resume.projects.map(p => p.name), ['My Shop', 'New']);
-  assert.deepEqual(out.resume.projects[0], { name: 'My Shop', description: 'mine', bullets: ['x'], url: 'https://github.com/me/shop', tech: ['next.js', 'TypeScript'] });
+  assert.deepEqual(out.resume.projects[0], { name: 'My Shop', description: 'mine', bullets: ['x'], repo: 'https://github.com/me/shop', url: '', tech: ['next.js', 'TypeScript'] });
   assert.equal(out.links[0].url, 'https://github.com/me');
   assert.equal(resume.resume.projects.length, 1);
 });

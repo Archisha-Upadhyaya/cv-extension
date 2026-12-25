@@ -5,11 +5,11 @@ import type { ParsedResume, Project } from '@career-autopilot/shared';
 import { mentions } from './ranking.ts';
 
 export class GitHubError extends Error {}
-export type Repo = { name: string; fullName: string; url: string; description: string; language: string; topics: string[]; private: boolean; shared: boolean; branch: string; text: string };
+export type Repo = { name: string; fullName: string; url: string; description: string; language: string; topics: string[]; private: boolean; shared: boolean; branch: string; homepage?: string; year?: string; text: string };
 export type Suggestion = { repo: string; private: boolean; shared: boolean; sameAs: number | null; project: Project };
 
 export const MAX_REPOS = 40;
-type RawRepo = { name: string; full_name: string; html_url: string; description: string | null; language: string | null; topics?: string[]; private: boolean; fork: boolean; size: number; default_branch: string; owner: { login: string } };
+type RawRepo = { name: string; full_name: string; html_url: string; description: string | null; language: string | null; topics?: string[]; private: boolean; fork: boolean; size: number; default_branch: string; owner: { login: string }; homepage?: string | null; pushed_at?: string };
 
 /** The username in a profile link or a plain name, or empty. */
 export function githubName(value: string): string {
@@ -69,6 +69,7 @@ export async function fetchRepos(username: string, token: string): Promise<{ log
       return {
         name: r.name, fullName: r.full_name, url: r.html_url, description: r.description || '', language: r.language || '', topics: r.topics || [],
         private: r.private, shared: r.owner.login.toLowerCase() !== login.toLowerCase(), branch: r.default_branch,
+        homepage: /^https?:\/\//.test(r.homepage || '') ? r.homepage! : '', year: (r.pushed_at || '').slice(0, 4),
         text: `${readme.replace(/<[^>]+>|!\[[^\]]*\]\([^)]*\)/g, ' ').slice(0, 3000)}\nPACKAGES: ${dependencies(packageJson)}`,
       };
     })));
@@ -110,13 +111,14 @@ export function parseProjects(raw: Record<string, unknown>, repos: Repo[], exist
     const source = [repo.name, repo.description, repo.language, repo.topics.join(' '), repo.text].join('\n');
     const figures = new Set(source.match(/\d+(?:[.,]\d+)*/g) || []);
     const loose = (value: string) => value.toLowerCase().replace(/[^a-z0-9+#]/g, '');
-    const same = existing.findIndex(p => p.url && p.url.toLowerCase().replace(/\/$/, '') === repo.url.toLowerCase());
+    const same = existing.findIndex(p => [p.url, p.repo].some(u => u && u.toLowerCase().replace(/\/$/, '') === repo.url.toLowerCase()));
     const guess = typeof entry.same_as === 'number' && existing[entry.same_as] ? entry.same_as : null;
     return [{
       repo: repo.fullName, private: repo.private, shared: repo.shared, sameAs: same >= 0 ? same : guess,
       project: {
         name: text(entry.name, 100) || repo.name, description: text(entry.description, 400),
-        url: repo.private ? '' : repo.url, // employers could not open it
+        repo: repo.private ? '' : repo.url, // employers could not open it
+        url: repo.homepage || '', period: repo.year || '',
         tech: texts(entry.tech, 15, 40).filter(t => mentions(source, t) || loose(source).includes(loose(t))),
         bullets: texts(entry.bullets, 3, 300).filter(b => (b.match(/\d+(?:[.,]\d+)*/g) || []).every(n => figures.has(n))),
       },
@@ -131,6 +133,7 @@ export function mergeProjects(resume: ParsedResume, chosen: Suggestion[], login:
   for (const { sameAs, project } of chosen) {
     const known = sameAs === null ? undefined : projects[sameAs];
     if (!known) { added.push(project); continue; }
+    known.repo = known.repo || project.repo;
     known.url = known.url || project.url;
     const have = new Set((known.tech || []).map(t => t.toLowerCase()));
     known.tech = [...(known.tech || []), ...(project.tech || []).filter(t => !have.has(t.toLowerCase()))];

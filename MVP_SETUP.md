@@ -55,10 +55,16 @@ GitHub starts scheduled runs late and skips some, so the digest arrives at the f
 
 For each user whose digest time has passed, the job searches, prepares applications, and sends one digest per day.
 
+## Resume format
+
+Every resume is typeset with LaTeX from `apps/web/latex/resume.tex`, the same way Overleaf does it. Change that file to change the look of all resumes; the text comes from the app and is always escaped. Run `pnpm latex:install` once in `apps/web`: it downloads the engine (Tectonic, pinned by checksum) into `apps/web/.latex` and its fonts into your user cache. Hosting on Vercel would need the engine added to the deployment; a normal server or the GitHub workflow works as is.
+
+Resumes are edited on the page: your own under **My resume**, and the tailored one on the page of each job. A `.tex` file in this format can be uploaded on the profile page and is read exactly.
+
 ## How it works
 
 - **Sources:** the newest posts from up to five subreddits (through the Arctic Shift archive, which can lag Reddit by days) and the current Hacker News "Who is hiring?" thread. Each digest aims for ten jobs: seven that take an email or a Reddit message and three that use a website, topped up from the other kind when one runs short. Runs in the four hours before the digest collect jobs in advance. A run reads at most forty posts with Gemini; rejected posts are remembered until the resume or preferences change.
-- **Application kit:** each match gets a TL;DR, a fit explanation, the list of what the post requires, an intro, and a tailored resume to download as a PDF. It is stored in `applications.resume_used`. Employers, titles, dates and contact details are copied from the saved resume, and new numbers or skills are rejected. Read the texts before relying on them.
+- **Application kit:** each match gets a TL;DR, a fit explanation, the list of what the post requires, an intro, and a tailored two-page resume to download as a PDF. It is stored in `applications.resume_used`. Employers, titles, dates and contact details are copied from the saved resume, and new numbers or skills are rejected. Read the texts before relying on them.
 - **TODOs:** video intros come with a speech. They and work samples are repeated in every daily digest until marked as done.
 - **Auto-apply:** off by default and enabled under Preferences. It emails the intro and resume only if the address appears in the post, the fit is high enough, there are no red flags and nothing is left for the user to do. Reddit messages and web forms are prepared, but the user sends them.
 

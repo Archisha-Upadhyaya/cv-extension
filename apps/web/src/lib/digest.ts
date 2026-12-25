@@ -36,7 +36,7 @@ function jobParts(job: DigestJob) {
 export function buildDigest(jobs: DigestJob[], todoJobs: DigestJob[], origin: string, dateLabel: string): Digest | null {
   const todos = todoJobs.flatMap(job => (job.kit ? openTodos(job.kit).map(todo => ({ job, todo })) : []));
   if (!jobs.length && !todos.length) return null;
-  const page = (job: DigestJob) => `${origin}/dashboard/jobs?job=${job.id}`;
+  const page = (job: DigestJob) => `${origin}/dashboard/jobs/${job.id}`;
   const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const headline = [jobs.length ? count(jobs.length, 'new match').replace('matchs', 'matches') : '', todos.length ? count(todos.length, 'TODO') : ''].filter(Boolean).join(' and ');
 

@@ -8,6 +8,7 @@ import { createClient } from '@/utils/supabase/client';
 const navLinks = [
   { href: '/dashboard', label: 'Overview', icon: '◫' },
   { href: '/dashboard/profile', label: 'My profile', icon: '◉' },
+  { href: '/dashboard/resume', label: 'My resume', icon: '✎' },
   { href: '/dashboard/jobs', label: 'Job matches', icon: '⌕' },
   { href: '/dashboard/applications', label: 'Applications', icon: '▤' },
   { href: '/dashboard/preferences', label: 'Preferences', icon: '⚙' },
