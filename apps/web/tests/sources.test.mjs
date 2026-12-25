@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { looksDirect, mentions, pickCandidates } from '../src/lib/ranking.ts';
+import { sameJob, looksDirect, mentions, pickCandidates } from '../src/lib/ranking.ts';
 import { htmlToText, selectRedditPosts } from '../src/lib/sources.ts';
 
 const DAY = 86400, now = 1000 * DAY;
@@ -37,4 +37,30 @@ test('direct posts are recognised before the model reads them', () => {
   const p = (body, source = 'reddit') => looksDirect({ title: '', body, source });
   assert.ok(p('mail jo@x.co') && p('jo [at] x [dot] com', 'hackernews') && p('jo at x dot com') && p('DM me your portfolio'));
   assert.ok(!p('Apply at https://x.co/jobs') && !p('We work at acme.com', 'hackernews') && !p('dm me', 'hackernews'));
+});
+
+test('a job posted again is recognised, a different one is not', () => {
+  const j = (title, company, email = '', author = '') => ({ title, company, email, author });
+  assert.ok(sameJob(j('Full Stack Engineer', 'Acme Inc.'), j('Senior Full-Stack Developer', 'ACME')));
+  assert.ok(sameJob(j('React Developer', 'Unknown', 'jobs@x.co'), j('React developer (remote)', 'Unknown', 'jobs@x.co')));
+  assert.ok(sameJob(j('React Developer', 'Unknown', '', 'Bob'), j('React Developer', 'Acme', '', 'bob')));
+  assert.ok(!sameJob(j('Full Stack Engineer', 'Acme'), j('Data Scientist', 'Acme')));
+  assert.ok(!sameJob(j('Full Stack Engineer', 'Acme'), j('Full Stack Engineer', 'Other')));
+  assert.ok(!sameJob(j('React Developer', 'Unknown'), j('React Developer', 'Unknown')));
+  assert.ok(!sameJob(j('Frontend Engineer', 'Acme'), j('Backend Engineer', 'Acme')));
+});
+test('an archive error is tried again, a refusal stops the round', async () => {
+  const { fetchReddit, fetchSubreddits } = await import('../src/lib/sources.ts');
+  const good = () => Response.json({ data: [{ ...row('a', '[Hiring] Dev', 0), created_utc: Date.now() / 1000 - 60 }] });
+  const original = globalThis.fetch;
+  let calls = 0;
+  try {
+    const answers = [Response.json({ data: null }, { status: 500 }), good()];
+    globalThis.fetch = async () => answers.shift();
+    assert.equal((await fetchReddit('x', 3)).posts.length, 1);
+    globalThis.fetch = async () => { calls++; return new Response(null, { status: 301 }); };
+    const refused = await fetchSubreddits(['a1', 'b1', 'c1'], 3, Date.now() + 5000);
+    assert.equal(calls, 1);
+    assert.match(refused.notices.join(), /refusing requests/);
+  } finally { globalThis.fetch = original; }
 });

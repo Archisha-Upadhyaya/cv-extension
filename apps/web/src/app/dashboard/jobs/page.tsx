@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { runPool } from '@/lib/pool';
 import { createClient } from '@/utils/supabase/client';
+import AddJob from './AddJob';
 import { fetchAccount, fetchJobs, type Account } from './data';
 import JobCard, { type Job, type JobStatus } from './JobCard';
 
@@ -71,6 +72,7 @@ export default function JobsPage() {
       <button onClick={run} disabled={running} className="bg-[#214e3f] text-white rounded-md px-4 py-2 disabled:opacity-50">{running ? 'Searching…' : 'Find jobs now'}</button>
     </div>
     {message && <p className="my-4 text-sm" role="status">{message}</p>}
+    <AddJob onAdded={reload} />
     <div className="flex gap-2 my-5" role="group" aria-label="Filter jobs">{(Object.keys(TABS) as Tab[]).map(t => <button key={t} type="button" aria-pressed={tab === t} onClick={() => setTab(t)} className={`rounded-full px-4 py-1.5 text-sm border ${tab === t ? 'bg-[#e4f0dc] border-[#b9d3ad] font-semibold' : 'border-[#dfe6dd]'}`}>{TABS[t]} ({(jobs || []).filter(j => tabOf(j.status) === t).length})</button>)}</div>
     {!jobs && <p>Loading…</p>}
     {jobs && !shown.length && <p className="text-sm">{tab === 'open' ? 'No open matches. Save your resume and preferences, then search.' : 'Nothing here yet.'}</p>}

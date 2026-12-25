@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { coerceParsedResume } from '../../../packages/shared/index.ts';
-import { applicationBody, shortHeadline, dropRepeatedOpening, keyProjects, linkProjects, missingProjects, letterBody, openingLine, autoApplyBlocker, completeKit, emailInPost, mailComposeUrl, openTodos, pickByQuota, parseAnalysis, readAutopilot, redditComposeUrl, repeatedSentence, tailorResume } from '../src/lib/kit.ts';
+import { applicationBody, redditFirst, shortHeadline, dropRepeatedOpening, keyProjects, linkProjects, missingProjects, letterBody, openingLine, autoApplyBlocker, completeKit, emailInPost, mailComposeUrl, openTodos, pickByQuota, parseAnalysis, readAutopilot, redditComposeUrl, repeatedSentence, tailorResume } from '../src/lib/kit.ts';
 
 const resume = coerceParsedResume({
   full_name: 'Jane Sample', email: 'jane@example.com', headline: 'Web developer',
@@ -151,3 +151,5 @@ test('rewording cannot lose figures or shrink a text, and headlines stay short',
   assert.equal(shortHeadline('AI Engineer | Full-Stack', 'Developer'), 'Developer');
   assert.equal(shortHeadline('React and Node.js Developer', 'Developer'), 'React and Node.js Developer');
 });
+
+test('Reddit jobs get up to three places in front', () => assert.deepEqual(redditFirst(['h1', 'r1', 'h2', 'r2', 'r3', 'r4'], x => x[0] === 'r'), ['r1', 'r2', 'r3', 'h1', 'h2', 'r4']));

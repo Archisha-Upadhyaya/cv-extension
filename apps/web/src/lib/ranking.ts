@@ -33,3 +33,24 @@ export function looksDirect(post: SourcePost): boolean {
   return /[\w.+-]+@[\w-]+\.\w+/.test(text) || /\w\s*[[({<]\s*(at|@)\s*[\])}>]\s*\w/i.test(text) || /\w+ at [\w-]+ dot \w+/i.test(text)
     || (post.source === 'reddit' && /\b(dms?|pms?|inbox|message me|chat me|send (me )?a message|comment below)\b/i.test(text));
 }
+
+export type KnownJob = { title: string; company: string; email: string; author: string };
+const companyKey = (value: string) => value.toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/\b(inc|llc|ltd|limited|gmbh|corp|corporation|co|pvt|k\.k|the)\b\.?/g, ' ').replace(/[^\p{L}\p{N}]+/gu, '');
+const LEVELS = new Set(['senior', 'sr', 'junior', 'jr', 'lead', 'staff', 'principal', 'mid', 'level', 'the', 'a', 'of', 'and', 'for', 'remote', 'part', 'full', 'time', 'software', 'i', 'ii', 'iii']);
+const titleWords = (value: string) => {
+  const words = value.toLowerCase().replace(/full[\s-]*stack/g, 'fullstack').replace(/front[\s-]*end/g, 'frontend').replace(/back[\s-]*end/g, 'backend').split(/[^\p{L}\p{N}+#]+/u).filter(Boolean).map(w => (w === 'developer' ? 'engineer' : w));
+  const telling = words.filter(w => !LEVELS.has(w));
+  return new Set(telling.length ? telling : words);
+};
+
+/** Whether a post offers a job that is already known, for example because it was posted again under a new link. */
+export function sameJob(a: KnownJob, b: KnownJob): boolean {
+  const [companyA, companyB] = [companyKey(a.company), companyKey(b.company)];
+  const known = (company: string) => !!company && company !== 'unknown';
+  const sameEmployer = known(companyA) && known(companyB) ? companyA === companyB
+    : (!!a.email && a.email === b.email) || (!!a.author && a.author.toLowerCase() === b.author.toLowerCase());
+  if (!sameEmployer) return false;
+  const [x, y] = [titleWords(a.title), titleWords(b.title)];
+  const shared = [...x].filter(w => y.has(w)).length;
+  return shared / (x.size + y.size - shared) >= 0.6;
+}

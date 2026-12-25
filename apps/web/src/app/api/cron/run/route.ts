@@ -6,10 +6,11 @@ import { isApproved } from '@/lib/access';
 import { buildDigest, digestClock, telegramChunks, type Digest, type DigestJob } from '@/lib/digest';
 import { discoverForUser } from '@/lib/discovery';
 import { emailTransport, sendEmail } from '@/lib/email';
-import { isDirect, jobQuota, mailComposeUrl, openTodos, pickByQuota, redditComposeUrl, type Kit } from '@/lib/kit';
+import { isDirect, jobQuota, mailComposeUrl, openTodos, pickByQuota, redditComposeUrl, redditFirst, type Kit } from '@/lib/kit';
 import { coerceParsedResume } from '@career-autopilot/shared';
 import { resumeFileName, resumePdf } from '@/lib/pdf';
 import { resumeLink } from '@/lib/resumeLink';
+import { sameJob, type KnownJob } from '@/lib/ranking';
 import { createAdminClient } from '@/utils/supabase/server';
 
 export const maxDuration = 60;
@@ -58,6 +59,19 @@ async function unsentJobs(db: SupabaseClient, userId: string): Promise<MatchRow[
     .order('match_score', { ascending: false }).order('created_at', { ascending: false }).limit(200);
   if (error) throw new Error(error.message);
   return data as unknown as MatchRow[];
+}
+
+const describeMatch = (m: MatchRow): KnownJob => ({ title: m.title, company: m.company, email: kitOf(m)?.kit.apply.email ?? '', author: m.job_postings?.raw?.author ?? '' });
+
+/** Every job that was in an earlier digest. */
+async function sentJobs(db: SupabaseClient, userId: string): Promise<KnownJob[]> {
+  const jobs: KnownJob[] = [];
+  for (let from = 0; ; from += 500) {
+    const { data, error } = await db.from('job_matches').select(MATCH_COLUMNS).eq('user_id', userId).not('notified_at', 'is', null).order('id').range(from, from + 499);
+    if (error) throw new Error(error.message);
+    jobs.push(...(data as unknown as MatchRow[]).map(describeMatch));
+    if (data.length < 500) return jobs;
+  }
 }
 
 /** The tailored resumes, attached to the digest because a link that opens Gmail cannot attach them. */
@@ -113,7 +127,17 @@ async function runForUser(db: SupabaseClient, pref: Pref, origin: string, starte
   // Runs shortly before the digest only collect, so that enough jobs are ready in time.
   if (!sendNow) return { user: user_id, status: 'collected', discovery, applied };
 
-  const chosen = pickByQuota(await unsentJobs(db, user_id), isDirectMatch, total);
+  // Only jobs that were never sent before: not this post, and not the same job under another link.
+  const sent = await sentJobs(db, user_id);
+  const fresh: MatchRow[] = [];
+  const repeats: string[] = [];
+  for (const match of await unsentJobs(db, user_id)) {
+    const job = describeMatch(match);
+    if (sent.some(s => sameJob(s, job))) { repeats.push(match.id); continue; }
+    sent.push(job);
+    fresh.push(match);
+  }
+  const chosen = pickByQuota(redditFirst(fresh, m => m.job_postings?.source === 'reddit'), isDirectMatch, total);
   const active = await db.from('job_matches').select(MATCH_COLUMNS).eq('user_id', user_id).in('status', ['new', 'reviewed']).order('created_at', { ascending: false }).limit(200);
   if (active.error) throw new Error(active.error.message);
   const toJob = (m: MatchRow): DigestJob => {
@@ -147,8 +171,19 @@ async function runForUser(db: SupabaseClient, pref: Pref, origin: string, starte
   }
   // From here the digest is out. A failed update must not release the claim, or it would be sent again within the hour.
   const now = new Date().toISOString();
+  // Being marked as sent is what keeps a job out of every later digest, so a failed update is tried again.
+  const markSent = async () => {
+    const ids = [...jobs.map(j => j.id), ...repeats];
+    let result: { error: { message: string } | null } = { error: null };
+    for (let i = 0; i < 4 && ids.length; i++) {
+      result = await db.from('job_matches').update({ notified_at: now }).in('id', ids);
+      if (!result.error) break;
+      await new Promise(resolve => setTimeout(resolve, 500 * (i + 1)));
+    }
+    return result;
+  };
   const done = await db.from('digest_runs').update({ sent_at: now }).eq('user_id', user_id).eq('local_date', date);
-  const marked = jobs.length ? await db.from('job_matches').update({ notified_at: now }).in('id', jobs.map(j => j.id)) : { error: null };
+  const marked = await markSent();
   if (done.error || marked.error) return { user: user_id, status: 'sent', detail: `Sent, but not fully recorded: ${(done.error || marked.error)!.message}`, discovery, applied };
   return { user: user_id, status: 'sent', discovery, applied };
 }

@@ -3,8 +3,9 @@ import { analysisEntries, analysisPrompt, analysisSchema, isDirect, jobQuota, pa
 import { loadResume } from '@/lib/applications';
 import { meteredJson } from '@/lib/usage';
 import { runPool } from '@/lib/pool';
-import { fetchHackerNews, fetchReddit, type SourcePost, type SourceResult } from '@/lib/sources';
-import { looksDirect, pickCandidates } from '@/lib/ranking';
+import { fetchHackerNews, fetchSubreddits, type SourcePost } from '@/lib/sources';
+import { describeJob, knownJobs, saveMatch } from '@/lib/matches';
+import { looksDirect, pickCandidates, sameJob } from '@/lib/ranking';
 import { createAdminClient } from '@/utils/supabase/server';
 
 type Preferences = { search_keywords: string[] | null; target_locations: string[] | null; posted_within_days: number; remote_preference: string; employment_types: string[] | null; subreddits: string[] | null };
@@ -28,24 +29,19 @@ export async function discoverForUser(userId: string, deadline = Date.now() + 40
   const keywords = (pref.search_keywords || []).filter(Boolean);
   const locations = pref.target_locations || [];
 
-  const subreddits = [...new Map((pref.subreddits || []).filter(s => /^[A-Za-z0-9_]{2,21}$/.test(s)).map(s => [s.toLowerCase(), s])).values()].slice(0, 5);
-  const jobs: Array<[string, Promise<SourceResult>]> = [
-    ...subreddits.map((s): [string, Promise<SourceResult>] => [`r/${s}`, fetchReddit(s, pref.posted_within_days)]),
-    ['Hacker News', fetchHackerNews()],
-  ];
-  const settled = await Promise.allSettled(jobs.map(([, job]) => job));
+  const subreddits = [...new Map((pref.subreddits || []).filter(s => /^[A-Za-z0-9_]{2,21}$/.test(s)).map(s => [s.toLowerCase(), s])).values()].slice(0, 8);
+  const [reddit, news] = await Promise.allSettled([fetchSubreddits(subreddits, pref.posted_within_days, Date.now() + 9000), fetchHackerNews()]);
   const notices: string[] = [];
   const posts: SourcePost[] = [];
-  settled.forEach((outcome, i) => {
-    if (outcome.status === 'fulfilled') { posts.push(...outcome.value.posts); if (outcome.value.notice) notices.push(outcome.value.notice); }
-    else notices.push(`${jobs[i][0]}: ${outcome.reason instanceof Error ? outcome.reason.message : 'request failed'}`);
-  });
-  if (settled.every(o => o.status === 'rejected')) throw new Error(`All job sources failed: ${notices.join('; ')}`);
+  if (reddit.status === 'fulfilled') { posts.push(...reddit.value.posts); notices.push(...reddit.value.notices); }
+  if (news.status === 'fulfilled') { posts.push(...news.value.posts); if (news.value.notice) notices.push(news.value.notice); }
+  else notices.push(`Hacker News: ${news.reason instanceof Error ? news.reason.message : 'request failed'}`);
+  if (!posts.length) throw new Error(`No job posts could be read. ${notices.join('; ')}`);
 
   // The key covers everything the verdict depends on, so editing the resume or preferences re-checks old posts.
   const profileKey = createHash('sha256').update(JSON.stringify([process.env.SUPABASE_SERVICE_ROLE_KEY, userId, resume.text, keywords, locations, pref.remote_preference, pref.employment_types])).digest('hex').slice(0, 24);
   const seenKey = (post: SourcePost) => `${post.url}#${profileKey}`;
-  const known = new Set<string>();
+  const seenUrls = new Set<string>();
   for (let i = 0; i < posts.length; i += 40) {
     const chunk = posts.slice(i, i + 40);
     const [matches, seen] = await Promise.all([
@@ -53,9 +49,9 @@ export async function discoverForUser(userId: string, deadline = Date.now() + 40
       db.from('seen_jobs').select('url').in('url', chunk.map(seenKey)),
     ]);
     if (matches.error || seen.error) throw new Error((matches.error || seen.error)!.message);
-    for (const row of [...matches.data!, ...seen.data!]) known.add(row.url);
+    for (const row of [...matches.data!, ...seen.data!]) seenUrls.add(row.url);
   }
-  const fresh = posts.filter(p => !known.has(p.url) && !known.has(seenKey(p)));
+  const fresh = posts.filter(p => !seenUrls.has(p.url) && !seenUrls.has(seenKey(p)));
   const skills = (resume.parsed?.resume.skills || []).flatMap(s => s.items);
   const direct = pickCandidates(fresh.filter(looksDirect), keywords, skills, MAX_POSTS);
   const website = pickCandidates(fresh.filter(p => !looksDirect(p)), keywords, skills, MAX_POSTS);
@@ -63,38 +59,30 @@ export async function discoverForUser(userId: string, deadline = Date.now() + 40
   const wants = JSON.stringify({ keywords, locations, work_arrangement: pref.remote_preference, employment_types: pref.employment_types || [], lives_in: resume.parsed?.location || 'unknown' });
   const found = { direct: 0, website: 0 };
   let checked = 0;
+  let repeats = 0;
+  const known = await knownJobs(db, userId);
   let failed = 0;
   let lastError = '';
   const store = async (post: SourcePost, entry: Record<string, unknown> | undefined) => {
     try {
       if (!entry) throw new Error('The model skipped this post');
-      const { hiring, kit, ...job } = parseAnalysis(entry, post);
+      const analysis = parseAnalysis(entry, post);
+      const { hiring, kit, ...job } = analysis;
       const wrongPlace = locations.length > 0 && !!job.location && job.remoteType !== 'remote' && !locations.some(l => job.location!.toLowerCase().includes(l.toLowerCase()));
       const rejected = !hiring || kit.fitScore < MIN_FIT || wrongPlace
         || (pref.remote_preference !== 'any' && !!job.remoteType && job.remoteType !== pref.remote_preference)
         || (!!pref.employment_types?.length && !!job.employmentType && !pref.employment_types.includes(job.employmentType));
-      if (rejected) {
+      const own = describeJob(post, analysis);
+      // Checked and noted without waiting in between, so two reposts read at the same time cannot both pass.
+      const repeat = !rejected && known.some(k => sameJob(k, own));
+      if (!rejected && !repeat) known.push(own);
+      if (repeat) repeats++;
+      if (rejected || repeat) {
         const { error } = await db.from('seen_jobs').upsert({ url: seenKey(post) }, { onConflict: 'url', ignoreDuplicates: true });
         if (error) throw new Error(error.message);
         return;
       }
-      const { data: posting, error: postingError } = await db.from('job_postings').upsert({
-        source: post.source, source_id: post.id, url: post.url, title: job.title, company: job.company, description: post.body, location: job.location,
-        remote_type: job.remoteType, employment_type: job.employmentType, posted_at: new Date(post.createdAt * 1000).toISOString(),
-        raw: { title: post.title, author: post.author, channel: post.channel },
-      }, { onConflict: 'source,source_id' }).select('id').single();
-      if (postingError) throw new Error(postingError.message);
-      const { data: match, error } = await db.from('job_matches').upsert({
-        user_id: userId, job_id: posting.id, title: job.title, company: job.company || 'Unknown', url: post.url, description: post.body,
-        salary_range: job.salary, match_score: kit.fitScore / 100, ai_analysis: kit.fit || null,
-      }, { onConflict: 'user_id,job_id', ignoreDuplicates: true }).select('id');
-      if (error) throw new Error(error.message);
-      if (!match.length) return; // another run stored it first
-      const { error: applicationError } = await db.from('applications').insert({ job_match_id: match[0].id, user_id: userId, status: 'draft', resume_used: kit });
-      if (applicationError) {
-        await db.from('job_matches').delete().eq('id', match[0].id); // let the next run try again
-        throw new Error(applicationError.message);
-      }
+      if (!await saveMatch(db, userId, post, analysis)) return; // another run stored it first
       found[isDirect(kit) ? 'direct' : 'website']++;
     } catch (error) { failed++; lastError = error instanceof Error ? error.message : String(error); console.error('Failed to process post', post.url, lastError); }
   };
@@ -116,6 +104,7 @@ export async function discoverForUser(userId: string, deadline = Date.now() + 40
   }
   const processed = found.direct + found.website;
   if (checked && failed === checked) throw new Error(`Could not process any posts: ${lastError.slice(0, 200)}`);
+  if (repeats) notices.push(`${repeats} posts were jobs you already got, so they were left out`);
   if (processed < need.total) notices.push(`Found ${processed} of the ${need.total} jobs aimed for`);
   return { fetched: posts.length, candidates: checked, processed, direct: found.direct, website: found.website, failed, notices };
 }

@@ -462,6 +462,12 @@ export const isDirect = (kit: Kit) => ['email', 'reddit_dm', 'comment'].includes
 /** Seven of ten jobs should be direct ones. */
 export const jobQuota = (total: number) => { const direct = Math.round(total * 0.7); return { direct, website: total - direct }; };
 
+/** Puts up to three Reddit jobs in front, so that the many Hacker News posts do not crowd them out. */
+export function redditFirst<T>(items: T[], reddit: (item: T) => boolean): T[] {
+  const first = items.filter(reddit).slice(0, 3);
+  return [...first, ...items.filter(i => !first.includes(i))];
+}
+
 /** Fills both quotas in the given order, then tops up from whichever kind is left over. */
 export function pickByQuota<T>(items: T[], direct: (item: T) => boolean, total: number): T[] {
   const quota = jobQuota(total);

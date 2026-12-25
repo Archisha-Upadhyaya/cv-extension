@@ -16,9 +16,13 @@ const DAY = 86400;
 const MAX_ARCHIVE_LAG_DAYS = 14;
 
 async function getJson(url: string): Promise<unknown> {
-  const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(9000), headers: { 'User-Agent': 'career-autopilot/1.0' } });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return response.json();
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(12_000), headers: { 'User-Agent': 'career-autopilot/1.0' } });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return await response.json();
+    } catch (error) { if (attempt === 2) throw error; }
+  }
 }
 
 export function htmlToText(html: string): string {
@@ -70,21 +74,63 @@ export async function fetchReddit(subreddit: string, days: number): Promise<Sour
   return selectRedditPosts(await redditRows(`search?${query}`), subreddit, days, Date.now() / 1000);
 }
 
-async function redditRows(path: string): Promise<RedditRow[]> {
-  const result = await getJson(`https://arctic-shift.photon-reddit.com/api/posts/${path}`) as { data?: unknown };
-  if (!Array.isArray(result.data)) throw new Error('unexpected response');
-  return result.data as RedditRow[];
+const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+/** The archive turned the request away: it redirects to itself or says so when it has had enough. */
+class RefusedError extends Error {}
+
+async function redditRows(path: string, attempts = 2): Promise<RedditRow[]> {
+  let problem = '';
+  for (let i = 0; i < attempts; i++) {
+    if (i) await pause(1500);
+    let response: Response;
+    try { response = await fetch(`https://arctic-shift.photon-reddit.com/api/posts/${path}`, { cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(8000), headers: { 'User-Agent': 'career-autopilot/1.0' } }); }
+    catch (error) { problem = error instanceof Error ? error.message : 'request failed'; continue; }
+    if (response.status === 429 || (response.status >= 300 && response.status < 400)) throw new RefusedError(`HTTP ${response.status}`);
+    const result = await response.json().catch(() => ({})) as { data?: unknown };
+    if (response.ok && Array.isArray(result.data)) return result.data as RedditRow[];
+    problem = `HTTP ${response.status}`;
+  }
+  throw new Error(problem);
 }
 
 /** Which of these saved posts have been taken down, as far as the archive knows. */
 export async function findRemovedReddit(ids: string[], subreddits: string[]): Promise<Set<string>> {
   if (!ids.length) return new Set();
   // Lookup by id covers every post but is often down; the newest posts of each subreddit are the fallback.
-  const rows = await redditRows(`ids?ids=${ids.map(encodeURIComponent).join(',')}`).catch(async () => {
-    const lists = await Promise.allSettled([...new Set(subreddits)].slice(0, 5).map(s => redditRows(`search?${new URLSearchParams({ subreddit: s, limit: '25', sort: 'desc' })}`)));
-    return lists.flatMap(l => (l.status === 'fulfilled' ? l.value : []));
+  const rows = await redditRows(`ids?ids=${ids.map(encodeURIComponent).join(',')}`, 1).catch(async () => {
+    const rows: RedditRow[] = [];
+    for (const s of [...new Set(subreddits)].slice(0, 3)) {
+      try { rows.push(...await redditRows(`search?${new URLSearchParams({ subreddit: s, limit: '25', sort: 'desc' })}`, 1)); } catch (error) { if (error instanceof RefusedError) break; }
+    }
+    return rows;
   });
   return new Set(rows.filter(r => r.id && ids.includes(r.id) && isRemoved(r)).map(r => r.id!));
+}
+
+/**
+ * Reads several subreddits one after another, in a different order each time, and stops when the archive refuses:
+ * it turns away clients that ask for much at once.
+ */
+export async function fetchSubreddits(subreddits: string[], days: number, until: number): Promise<SourceResult & { notices: string[] }> {
+  const posts: SourcePost[] = [];
+  const notices: string[] = [];
+  const order = subreddits.map(name => ({ name, at: Math.random() })).sort((a, b) => a.at - b.at);
+  let read = 0;
+  for (const { name } of order) {
+    if (read && Date.now() > until) { notices.push(`${order.length - read} subreddits are left for the next run`); break; }
+    if (read) await pause(1000);
+    read++;
+    try {
+      const result = await fetchReddit(name, days);
+      posts.push(...result.posts);
+      if (result.notice) notices.push(result.notice);
+    } catch (error) {
+      if (error instanceof RefusedError) { notices.push(`The Reddit archive is refusing requests at the moment, so ${posts.length ? 'some subreddits were' : 'Reddit was'} skipped. You can add Reddit posts yourself on the Job matches page`); break; }
+      notices.push(`r/${name}: the Reddit archive did not answer (${error instanceof Error ? error.message : 'unknown error'})`);
+    }
+  }
+  return { posts, notices };
 }
 
 type HnHit = { objectID: string; title?: string; comment_text?: string; parent_id?: number; author?: string; created_at_i: number };
