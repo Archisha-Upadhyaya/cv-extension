@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import { createClient } from '@/utils/supabase/client';
-import { flattenResumeText, type ParsedResume } from '@career-autopilot/shared';
+import { coerceParsedResume, flattenResumeText, type ParsedResume } from '@career-autopilot/shared';
+import GitHubImport from './GitHubImport';
 import ResumeView from './ResumeView';
 
 export default function ProfilePage() {
@@ -19,9 +20,11 @@ export default function ProfilePage() {
       const db = createClient();
       const { data: { user } } = await db.auth.getUser();
       if (!user) return;
-      const { data, error } = await db.from('profiles').select('full_name,email,phone,location,headline,links,resume').eq('user_id', user.id).maybeSingle();
+      await fetch('/api/me'); // restores the account rows that a profile needs
+      const { data, error } = await db.from('profiles').select('*').eq('user_id', user.id).maybeSingle();
       if (error) { setError(error.message); return; }
-      if (data) { setParsedData(data as ParsedResume); setSaved(true); }
+      const resume = coerceParsedResume(data?.parsed_data ?? data);
+      if (resume) { setParsedData(resume); setSaved(true); }
     }
     void load();
   }, []);
@@ -52,15 +55,14 @@ export default function ProfilePage() {
     }
   };
 
-  const handleSaveToDatabase = async () => {
-    if (!parsedData) return;
+  const saveProfile = async (parsedData: ParsedResume): Promise<boolean> => {
     setIsSaving(true);
     setError('');
     try {
       const { data: userData, error: authError } = await supabase.auth.getUser();
       if (authError || !userData?.user) throw new Error('Not authenticated');
 
-      const { error: dbError } = await supabase.from('profiles').upsert(
+      let { error: dbError } = await supabase.from('profiles').upsert(
         {
           user_id: userData.user.id,
           full_name: parsedData.full_name,
@@ -78,21 +80,42 @@ export default function ProfilePage() {
         { onConflict: 'user_id' },
       );
 
-      if (dbError) throw dbError;
+      // Older installations store the complete parsed resume in parsed_data.
+      if (dbError?.code === 'PGRST204' && /column/i.test(dbError.message)) {
+        const legacy = await supabase.from('profiles').upsert({
+          user_id: userData.user.id,
+          parsed_data: parsedData,
+          resume_text: flattenResumeText(parsedData),
+          updated_at: new Date().toISOString(),
+        }, { onConflict: 'user_id' });
+        dbError = legacy.error;
+      }
+
+      if (dbError) throw new Error(dbError.message);
+      setParsedData(parsedData);
       setSaved(true);
+      return true;
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'An error occurred');
+      return false;
     } finally {
       setIsSaving(false);
     }
   };
 
   return (
-    <div className="max-w-3xl mx-auto p-6 bg-white dark:bg-zinc-900 rounded-xl shadow mt-10">
-      <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-6">Resume Parsing</h1>
+    <div className="profile-page">
+      <div className="section-kicker"><span /> YOUR CAREER PROFILE</div>
+      <h1>Your story starts here.</h1>
+      <p className="profile-intro">Add your resume to build a profile you can use throughout your job search.</p>
+      <div className="profile-upload-card">
+      <div className="card-kicker">YOUR RESUME</div>
+      <h2>Bring your experience together.</h2>
+      <p>Upload your resume and review the details before saving them to your profile.</p>
 
       <div className="mb-6 flex flex-wrap gap-4 items-center">
         <input
+          aria-label="Choose a resume file"
           type="file"
           accept=".pdf,.docx,.txt"
           onChange={(e) => {
@@ -106,11 +129,15 @@ export default function ProfilePage() {
           disabled={!file || isLoading}
           className="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-6 rounded disabled:opacity-50"
         >
-          {isLoading ? 'Parsing…' : 'Analyze with Gemini'}
+          {isLoading ? 'Analyzing…' : 'Analyze resume'}
         </button>
+      </div>
+      <div className="profile-hint">Supported formats: PDF, DOCX, or TXT</div>
       </div>
 
       {error && <div className="text-red-500 mb-4 font-semibold">{error}</div>}
+
+      {parsedData && <GitHubImport resume={parsedData} onSave={saveProfile} />}
 
       {parsedData && (
         <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-6 bg-gray-50 dark:bg-zinc-800">
@@ -122,7 +149,7 @@ export default function ProfilePage() {
           <ResumeView data={parsedData} />
 
           <button
-            onClick={handleSaveToDatabase}
+            onClick={() => saveProfile(parsedData)}
             disabled={isSaving}
             className="mt-6 w-full bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-6 rounded disabled:opacity-50"
           >

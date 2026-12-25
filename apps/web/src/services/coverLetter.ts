@@ -1,4 +1,4 @@
-import { geminiModel, withGemini } from '@/lib/gemini';
+import { withGemini } from '@/lib/gemini';
 import type { Profile } from '@career-autopilot/shared';
 
 export async function generateCoverLetter(
@@ -23,6 +23,6 @@ Rules:
 - No fluff, no "I am excited to", no generic filler
 - Output only the letter text, no subject line`;
 
-  const result = await withGemini(client => client.getGenerativeModel({ model: geminiModel }).generateContent(prompt));
+  const result = await withGemini((client, model) => client.getGenerativeModel({ model }).generateContent(prompt));
   return result.response.text().trim();
 }

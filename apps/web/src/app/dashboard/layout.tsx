@@ -1,61 +1,36 @@
 'use client';
 
 import Link from 'next/link';
+import { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
 
 const navLinks = [
-  { href: '/dashboard/profile', label: 'Resume / Profile' },
-  { href: '/dashboard/jobs', label: 'Job Matches' },
-  { href: '/dashboard/applications', label: 'Applications' },
-  { href: '/dashboard/preferences', label: 'Preferences' },
+  { href: '/dashboard', label: 'Overview', icon: '◫' },
+  { href: '/dashboard/profile', label: 'My profile', icon: '◉' },
+  { href: '/dashboard/jobs', label: 'Job matches', icon: '⌕' },
+  { href: '/dashboard/applications', label: 'Applications', icon: '▤' },
+  { href: '/dashboard/preferences', label: 'Preferences', icon: '⚙' },
 ];
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const supabase = createClient();
-
-  const handleSignOut = async () => {
-    await supabase.auth.signOut();
+  const [admin, setAdmin] = useState(false);
+  useEffect(() => { fetch('/api/me').then(r => r.json()).then(me => setAdmin(me.admin === true)).catch(() => undefined); }, []);
+  const links = admin ? [...navLinks, { href: '/dashboard/admin', label: 'Accounts', icon: '◈' }] : navLinks;
+  async function handleSignOut() {
+    await createClient().auth.signOut();
     router.push('/login');
     router.refresh();
-  };
-
-  return (
-    <div className="flex min-h-screen bg-gray-50 dark:bg-zinc-950">
-      <aside className="w-56 shrink-0 bg-white dark:bg-zinc-900 border-r border-gray-200 dark:border-zinc-800 flex flex-col">
-        <div className="px-5 py-5 border-b border-gray-200 dark:border-zinc-800">
-          <span className="font-bold text-gray-900 dark:text-white text-sm">Career Autopilot</span>
-        </div>
-        <nav className="flex-1 px-3 py-4 space-y-1">
-          {navLinks.map((link) => {
-            const active = pathname === link.href;
-            return (
-              <Link
-                key={link.href}
-                href={link.href}
-                className={`block px-3 py-2 rounded-md text-sm font-medium transition-colors ${
-                  active
-                    ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300'
-                    : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-zinc-800 hover:text-gray-900 dark:hover:text-white'
-                }`}
-              >
-                {link.label}
-              </Link>
-            );
-          })}
-        </nav>
-        <div className="px-3 py-4 border-t border-gray-200 dark:border-zinc-800">
-          <button
-            onClick={handleSignOut}
-            className="w-full text-left px-3 py-2 rounded-md text-sm text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-zinc-800 hover:text-gray-900 dark:hover:text-white transition-colors"
-          >
-            Sign Out
-          </button>
-        </div>
-      </aside>
-      <main className="flex-1 overflow-auto">{children}</main>
-    </div>
-  );
+  }
+  return <div className="workspace">
+    <aside className="workspace-sidebar">
+      <Link href="/dashboard" className="workspace-brand"><span className="brand-mark">✳</span><span>career<span>autopilot</span></span></Link>
+      <div className="sidebar-label">YOUR WORKSPACE</div>
+      <nav className="workspace-nav" aria-label="Main navigation">{links.map(link => <Link key={link.href} href={link.href} className={pathname === link.href ? 'active' : ''}><span className="nav-icon">{link.icon}</span>{link.label}{pathname === link.href && <span className="nav-active-dot" />}</Link>)}</nav>
+      <div className="sidebar-bottom"><div className="sidebar-note"><span>✳</span><strong>One step at a time.</strong><p>Good things happen when you keep moving.</p></div><button onClick={handleSignOut}><span>↪</span> Sign out</button></div>
+    </aside>
+    <div className="workspace-main"><header className="workspace-header"><span>YOUR CAREER, IN MOTION <b>✳</b></span><span className="header-badge"><i /> YOUR WORKSPACE</span></header><main className="workspace-content">{children}</main></div>
+  </div>;
 }

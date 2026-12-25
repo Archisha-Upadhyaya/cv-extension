@@ -14,19 +14,55 @@ If migrations 00001 and 00002 have already been applied to this project, run onl
 
 ## Environment
 
-Use `apps/web/.env.example` as the list of required environment variables. Keep the service role, Gemini, cron, and Telegram secrets server-side. Set the same variables on the deployed web app. Use a long random `CRON_SECRET` and a separate random `TELEGRAM_WEBHOOK_SECRET`; Telegram accepts letters, numbers, underscores and hyphens for its webhook secret.
+Copy `apps/web/.env.example` to `apps/web/.env.local` and fill it in. Set the same variables on the deployed app. Keep everything without the `NEXT_PUBLIC_` prefix private.
 
-Create a Telegram bot using BotFather, then set `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` (without `@`), and `TELEGRAM_WEBHOOK_SECRET`. Register the deployed endpoint with Telegram's `setWebhook` method, setting `url` to `https://YOUR_DOMAIN/api/telegram/webhook` and `secret_token` to the same webhook secret. Avoid sharing the bot token or webhook secret. In the web app, save preferences and use Connect Telegram; press Start on the bot's connection link.
+### Accounts
+
+Set `ADMIN_EMAILS` to your login. Everyone else has to be approved by you under **Accounts** in the dashboard, where you can also block them and set how many AI tokens they may use per day (150,000 by default). Without `ADMIN_EMAILS`, nobody can sign in.
+
+### Email
+
+Gmail is the simplest option:
+
+1. Turn on 2-Step Verification for the sending Google account.
+2. Create an app password at https://myaccount.google.com/apppasswords.
+3. Set `GMAIL_USER` and `GMAIL_APP_PASSWORD` in `apps/web/.env.local`.
+4. From `apps/web`, run `pnpm email:test you@example.com` to receive a sample digest.
+
+This account only sends you the digest, so it can be a throwaway. Applications open in your own Gmail, filled in, and you press Send. Gmail links cannot attach files, so the resumes are attached to the digest; once `APP_URL` is a public HTTPS address, the prepared email also contains an unlisted link to the resume.
+
+Without any email settings, development writes messages to `apps/web/.outbox/` and sends nothing.
+
+### Gmail drafts with the resume attached (optional)
+
+A plain link cannot attach a file, so this uses Google's API to create the draft in the mailbox you sign in with. No password is needed, and the permission is used for one draft at a time and not stored.
+
+1. At https://console.cloud.google.com, create a project and enable the **Gmail API**.
+2. Set up the consent screen (Google Auth Platform) as **External**, leave it in **Testing**, and add your login address as a test user.
+3. Create an OAuth client of type **Web application** with the redirect URI `http://localhost:3001/api/google/callback`, plus `https://YOUR_DOMAIN/api/google/callback` once deployed.
+4. Put its values in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and restart.
+
+Google shows an "unverified app" notice, because the app is your own. Choose Continue.
 
 ## Scheduled runs
 
-After deploying the web app and pushing the workflow yourself, configure GitHub Actions repository secrets `CRON_URL` (the HTTPS site origin without a trailing slash) and `CRON_SECRET` (matching the web app). The hourly workflow calls the protected cron endpoint. Scheduled GitHub workflows can run late; digest delivery is therefore approximate. An execution that terminates after claiming a day may leave that day's run stuck; inspect `digest_runs` if this occurs. Telegram cannot guarantee exactly-once delivery if a request succeeds but the response is lost. The current worker is a bounded early implementation and is not ready for large numbers of users.
+The hourly GitHub workflow `Job digest` does this. It needs one repository secret (Settings, Secrets and variables, Actions):
 
-## Current behavior and limitations
+- **Without a deployed site:** `APP_ENV`, containing the full contents of `apps/web/.env.local`. GitHub then starts the app for a few minutes, runs the daily job and stops it. Links to the website in the digest point to `http://localhost:3001` unless `APP_URL` is set in that file.
+- **With a deployed site:** `CRON_URL` (the site's HTTPS origin) and `CRON_SECRET` (the same value as in the app).
 
-The manual search and scheduled job use Arctic Shift and Gemini to identify hiring posts. Up to five configured subreddits are queried and at most eight candidates are processed per run. Matching currently uses explicit keyword filtering, with Gemini providing a tentative explanation; it is not semantic ranking. Unknown location and employment fields remain visible. Only Reddit is implemented. Resume editing, manual URL ingestion, X, embedding-based ranking, on-demand cover letters, robust background jobs, and production-grade rate limits are still to be built. Source availability, extracted information, and job links must be verified before use.
+GitHub starts scheduled runs late and skips some, so the digest arrives at the first run after your digest time. Update `APP_ENV` whenever you change `.env.local`. To run the daily job on your own computer: `pnpm run digest` in `apps/web`.
 
-The old WhatsApp webhook and automatic application path are disabled in the new workflow. Existing application records remain available.
+For each user whose digest time has passed, the job searches, prepares applications, and sends one digest per day.
+
+## How it works
+
+- **Sources:** the newest posts from up to five subreddits (through the Arctic Shift archive, which can lag Reddit by days) and the current Hacker News "Who is hiring?" thread. Each digest aims for ten jobs: seven that take an email or a Reddit message and three that use a website, topped up from the other kind when one runs short. Runs in the four hours before the digest collect jobs in advance. A run reads at most forty posts with Gemini; rejected posts are remembered until the resume or preferences change.
+- **Application kit:** each match gets a TL;DR, a fit explanation, the list of what the post requires, an intro, and a tailored resume to download as a PDF. It is stored in `applications.resume_used`. Employers, titles, dates and contact details are copied from the saved resume, and new numbers or skills are rejected. Read the texts before relying on them.
+- **TODOs:** video intros come with a speech. They and work samples are repeated in every daily digest until marked as done.
+- **Auto-apply:** off by default and enabled under Preferences. It emails the intro and resume only if the address appears in the post, the fit is high enough, there are no red flags and nothing is left for the user to do. Reddit messages and web forms are prepared, but the user sends them.
+
+Not built yet: automatic form filling, sources other than the two above, and rate limits suitable for many users. The old WhatsApp webhook and the files in `apps/web/src/services` are unused.
 
 ### Telegram: step by step
 
@@ -36,4 +72,4 @@ The old WhatsApp webhook and automatic application path are disabled in the new 
 4. Sign in on the site, open preferences, select **Connect Telegram**, and press **Start** in the bot. Refresh preferences to confirm the connection. Set your timezone and digest time, then save.
 5. For scheduled messages, configure `CRON_URL` and `CRON_SECRET` as GitHub Actions repository secrets after deployment, and enable the workflow. Schedule timing is approximate.
 
-`GEMINI_API_KEY` can contain a comma-separated list of keys. The app chooses the least recently used available key and tries another after key rejection, quota errors, or service unavailability. Cooldowns are local to each server process and reset on restart; keys in the same Google project may share quotas, so limits can still occur. `GEMINI_MODEL` overrides the default preview model, `gemini-3-flash-preview`.
+`GEMINI_API_KEY` can contain a comma-separated list of keys, and `GEMINI_FALLBACK_MODELS` a list of models to use when the quota of `GEMINI_MODEL` runs out. When last checked (December 2026), the free tier allowed 20 requests per day for each key and model. A run uses one request for every five posts it reads and one for each application it writes.

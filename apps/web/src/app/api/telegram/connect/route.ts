@@ -1,8 +1,9 @@
 import { randomBytes, createHash } from 'node:crypto';
-import { createAdminClient, createClient } from '@/utils/supabase/server';
+import { requireUser } from '@/lib/session';
+import { createAdminClient } from '@/utils/supabase/server';
 export async function POST() {
-  const client = await createClient(); const { data: { user } } = await client.auth.getUser();
-  if (!user) return Response.json({ error: 'Please sign in' }, { status: 401 });
+  const user = await requireUser();
+  if (user instanceof Response) return user;
   const username = process.env.TELEGRAM_BOT_USERNAME?.replace(/^@/, '');
   if (!username || !/^[A-Za-z0-9_]{5,32}$/.test(username)) return Response.json({ error: 'Telegram bot is not configured' }, { status: 503 });
   const token = randomBytes(24).toString('base64url');

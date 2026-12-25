@@ -224,3 +224,30 @@ export interface Application {
   applied_at?: string | null;
   created_at: string;
 }
+
+const asArray = <T,>(value: unknown): T[] => (Array.isArray(value) ? value.filter((v) => v !== null && v !== undefined) : []);
+
+// Stored or model-generated resumes may miss sections. Returns null when the value is not a resume at all.
+export function coerceParsedResume(value: unknown): ParsedResume | null {
+  const p = value as Partial<ParsedResume> | null;
+  if (!p || typeof p !== 'object' || !p.resume || typeof p.resume !== 'object') return null;
+  const r = p.resume as Partial<StructuredResume>;
+  return {
+    full_name: p.full_name ?? '',
+    email: p.email ?? '',
+    phone: p.phone ?? '',
+    location: p.location ?? '',
+    headline: p.headline ?? '',
+    links: asArray<ResumeLink>(p.links).filter((l) => l.url),
+    resume: {
+      summary: r.summary ?? '',
+      work: asArray<WorkExperience>(r.work).map((w) => ({ ...w, bullets: asArray<string>(w.bullets) })),
+      education: asArray<Education>(r.education),
+      skills: asArray<SkillGroup>(r.skills).map((s) => ({ ...s, items: asArray<string>(s.items) })),
+      projects: asArray<Project>(r.projects).map((x) => ({ ...x, tech: asArray<string>(x.tech), bullets: asArray<string>(x.bullets) })),
+      certifications: asArray<Certification>(r.certifications),
+      achievements: asArray<string>(r.achievements),
+      languages: asArray<string>(r.languages),
+    },
+  };
+}

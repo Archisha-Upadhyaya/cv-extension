@@ -2,7 +2,9 @@
   "name": "career-autopilot",
   "private": true,
   "scripts": {
-    "dev": "pnpm -r run dev",
+    "dev": "pnpm --filter @career-autopilot/web run dev",
+    "dev:clean": "pnpm --filter @career-autopilot/web run dev:clean",
+    "dev:extension": "pnpm --filter @career-autopilot/extension run dev",
     "build": "pnpm -r run build",
     "lint": "pnpm -r run lint"
   }

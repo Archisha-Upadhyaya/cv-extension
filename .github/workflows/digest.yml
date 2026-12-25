@@ -1,16 +1,50 @@
 name: Job digest
+# Uses the deployed app when the CRON_URL secret is set. Otherwise it runs the app here for a few minutes, using the
+# APP_ENV secret (the full contents of apps/web/.env.local). Logs of a public repository are public, so nothing
+# personal may be printed.
 on:
   schedule:
     - cron: '17 * * * *'
   workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: digest
 jobs:
   digest:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CRON_URL: ${{ secrets.CRON_URL }}
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
+      HAS_APP_ENV: ${{ secrets.APP_ENV != '' }}
     steps:
-      - name: Run scheduled digest
-        env:
-          CRON_URL: ${{ secrets.CRON_URL }}
-          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+      - name: Not set up yet
+        if: env.CRON_URL == '' && env.HAS_APP_ENV != 'true'
+        run: echo "::notice::Add the APP_ENV secret (or CRON_URL and CRON_SECRET) to turn on the daily digest. See MVP_SETUP.md."
+      - name: Call the deployed app
+        if: env.CRON_URL != ''
         run: |
-          test -n "$CRON_URL" && test -n "$CRON_SECRET"
-          curl --fail --show-error --max-time 70 -H "Authorization: Bearer $CRON_SECRET" "$CRON_URL/api/cron/run"
+          code=$(curl --silent --show-error --max-time 70 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $CRON_SECRET" "${CRON_URL%/}/api/cron/run") || true
+          echo "The app answered with HTTP $code"
+          test "$code" = 200
+      - uses: actions/checkout@v4
+        if: env.CRON_URL == '' && env.HAS_APP_ENV == 'true'
+      - uses: pnpm/action-setup@v4
+        if: env.CRON_URL == '' && env.HAS_APP_ENV == 'true'
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        if: env.CRON_URL == '' && env.HAS_APP_ENV == 'true'
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Run the digest
+        if: env.CRON_URL == '' && env.HAS_APP_ENV == 'true'
+        env:
+          APP_ENV: ${{ secrets.APP_ENV }}
+        run: |
+          printf '%s\n' "$APP_ENV" > apps/web/.env.local
+          unset APP_ENV
+          pnpm install --frozen-lockfile --filter @career-autopilot/web...
+          pnpm --filter @career-autopilot/web run digest

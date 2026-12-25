@@ -25,23 +25,25 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 export default function ApplicationsPage() {
-  const supabase = createClient();
+  const [error, setError] = useState('');
   const [apps, setApps] = useState<ApplicationRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState<string | null>(null);
 
   useEffect(() => {
     const load = async () => {
-      setLoading(true);
+      const supabase = createClient();
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
 
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('applications')
         .select('*, job_matches(title, company, url)')
         .eq('user_id', user.id)
+        .neq('status', 'draft') // drafts are prepared applications, shown on the Job matches page
         .order('created_at', { ascending: false });
 
+      if (error) setError(error.message);
       setApps((data as ApplicationRow[]) || []);
       setLoading(false);
     };
@@ -49,7 +51,9 @@ export default function ApplicationsPage() {
   }, []);
 
   const updateStatus = async (id: string, status: string) => {
-    await supabase.from('applications').update({ status }).eq('id', id);
+    const { data, error } = await createClient().from('applications').update({ status }).eq('id', id).select('id');
+    if (error || !data?.length) { setError(error?.message || 'The change was not saved'); return; }
+    setError('');
     setApps((prev) => prev.map((a) => (a.id === id ? { ...a, status } : a)));
   };
 
@@ -57,12 +61,13 @@ export default function ApplicationsPage() {
     <div className="max-w-4xl mx-auto p-6 mt-6">
       <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-6">Applications</h1>
 
+      {error && <p role="alert" className="text-red-600 mb-4">{error}</p>}
       {loading && <p className="text-gray-500">Loading applications...</p>}
 
       {!loading && apps.length === 0 && (
         <div className="text-center py-20 text-gray-400 dark:text-gray-500">
           <p className="text-lg font-medium">No applications yet</p>
-          <p className="text-sm mt-1">Applications will appear here once the agent starts applying to jobs.</p>
+          <p className="text-sm mt-1">Jobs appear here once you, or auto-apply, have applied.</p>
         </div>
       )}
 

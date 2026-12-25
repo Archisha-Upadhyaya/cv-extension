@@ -1,17 +1,97 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+
+import { useEffect, useState } from 'react';
+import { isDirect, isKit } from '@/lib/kit';
+import { runPool } from '@/lib/pool';
 import { createClient } from '@/utils/supabase/client';
-type Posting = { source: string; posted_at: string; location: string | null; remote_type: string | null; employment_type: string | null; description: string | null };
-type Match = { id: string; title: string; company: string; url: string; ai_analysis: string | null; status: string; created_at: string; job_postings: Posting | null };
+import JobCard, { type Job, type JobStatus } from './JobCard';
+
+const TABS = { open: 'Open', applied: 'Applied', rejected: 'Not interested' } as const;
+type Tab = keyof typeof TABS;
+const tabOf = (status: JobStatus): Tab => (status === 'applied' || status === 'rejected' ? status : 'open');
+
+async function fetchJobs(): Promise<Job[]> {
+  const { data, error } = await createClient().from('job_matches')
+    .select('id,title,company,url,ai_analysis,status,created_at,salary_range,job_postings(source,raw,posted_at,location,remote_type,employment_type,description),applications(resume_used)')
+    .order('match_score', { ascending: false }).order('created_at', { ascending: false }).limit(200);
+  if (error) throw new Error(error.message);
+  const direct = (job: Job) => (job.kit && isDirect(job.kit) ? 1 : 0);
+  return (data as unknown as Array<Omit<Job, 'kit'> & { applications: Array<{ resume_used: unknown }> }>)
+    .map(({ applications, ...job }) => { const kit = applications.map(a => a.resume_used).find(isKit); return { ...job, kit: kit ?? null }; })
+    .sort((a, b) => direct(b) - direct(a)); // email and Reddit jobs first; the sort keeps the fit order within each kind
+}
+
 export default function JobsPage() {
-  const [jobs, setJobs] = useState<Match[]>([]); const [message, setMessage] = useState(''); const [running, setRunning] = useState(false);
-  const load = useCallback(async () => { const db = createClient(); const { data: { user } } = await db.auth.getUser(); if (!user) return; const { data, error } = await db.from('job_matches').select('id,title,company,url,ai_analysis,status,created_at,job_postings(source,posted_at,location,remote_type,employment_type,description)').eq('user_id', user.id).order('created_at', { ascending: false }); if (error) setMessage(error.message); else setJobs((data || []) as unknown as Match[]); }, []);
+  const [jobs, setJobs] = useState<Job[] | null>(null);
+  const [message, setMessage] = useState('');
+  const [running, setRunning] = useState(false);
+  const [tab, setTab] = useState<Tab>('open');
+  const [focus, setFocus] = useState('');
+  const [applyBlocker, setApplyBlocker] = useState<string | null>(null);
+
+  const [applyFrom, setApplyFrom] = useState('');
+  const [googleDrafts, setGoogleDrafts] = useState(false);
+
   useEffect(() => {
-    // The asynchronous request updates the dashboard when it completes.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
+    async function load() {
+      try {
+        const me = await fetch('/api/me').then(r => r.json());
+        setApplyBlocker(me.applyBlocker ?? null);
+        setApplyFrom(me.applyFrom ?? '');
+        setGoogleDrafts(me.googleDrafts === true);
+        setMessage(new URLSearchParams(window.location.search).get('error') ?? '');
+        const rows = await fetchJobs();
+        const wanted = rows.find(j => j.id === new URLSearchParams(window.location.search).get('job'));
+        if (wanted) { setFocus(wanted.id); setTab(tabOf(wanted.status)); }
+        setJobs(rows);
+      } catch (e) { setJobs([]); setMessage(e instanceof Error ? e.message : 'Could not load your jobs'); }
+    }
     void load();
-  }, [load]);
-  async function run() { setRunning(true); setMessage('Searching Reddit. This may take a minute…'); try { const res = await fetch('/api/jobs/run', { method: 'POST' }); const result = await res.json(); if (!res.ok) throw new Error(result.error); setMessage(`Checked ${result.fetched} posts; processed ${result.processed} matching hiring posts${result.failed ? `; ${result.failed} failed` : ''}. Existing matches are kept.${result.sourceErrors?.length ? ` Source errors: ${result.sourceErrors.join('; ')}` : ''}`); await load(); } catch (e) { setMessage(e instanceof Error ? e.message : 'Search failed'); } finally { setRunning(false); } }
-  async function update(id: string, status: string) { const db = createClient(); const { error } = await db.from('job_matches').update({ status }).eq('id', id); if (error) setMessage(error.message); else await load(); }
-  return <div className="max-w-4xl mx-auto p-6"><div className="flex justify-between items-center gap-3"><h1 className="text-3xl font-bold">Job matches</h1><button onClick={run} disabled={running} className="bg-blue-600 text-white rounded px-4 py-2 disabled:opacity-50">{running ? 'Searching…' : 'Find jobs now'}</button></div>{message && <p className="my-4" role="status">{message}</p>}<p className="text-sm text-gray-500 my-4">Results are grouped by discovery date. Check each original post before applying.</p>{!jobs.length && <p>No matches yet. Save your resume and preferences, then search.</p>}<div className="space-y-4">{jobs.map(job => <article key={job.id} className="border rounded-xl p-5"><h2 className="font-semibold text-lg">{job.title} · {job.company}</h2><p className="text-sm text-gray-500">{job.job_postings?.source || 'Earlier match'} · Posted {job.job_postings?.posted_at ? new Date(job.job_postings.posted_at).toLocaleDateString() : 'unknown'} · Found {new Date(job.created_at).toLocaleDateString()}</p><p className="text-sm my-2">{job.job_postings?.location || 'Location unknown'} · {job.job_postings?.remote_type || 'Arrangement unknown'} · {job.job_postings?.employment_type?.replace('_',' ') || 'Type unknown'}</p>{job.ai_analysis && <p className="my-2">{job.ai_analysis}</p>}<details><summary className="cursor-pointer">Post details</summary><p className="whitespace-pre-wrap text-sm mt-2">{job.job_postings?.description || 'No description available.'}</p></details><div className="flex flex-wrap gap-3 mt-4 items-center"><a className="text-blue-600 underline" href={job.url} target="_blank" rel="noopener noreferrer">Open original post</a><span className="text-sm">{job.status}</span>{['reviewed','applied','rejected'].map(s => <button className="border rounded px-2 py-1 text-sm" key={s} onClick={() => update(job.id,s)}>Mark {s}</button>)}</div></article>)}</div></div>;
+  }, []);
+  // Digest links open one job directly.
+  useEffect(() => { if (focus && jobs) document.getElementById(`job-${focus}`)?.scrollIntoView(); }, [focus, jobs]);
+
+  async function reload() {
+    try { setJobs(await fetchJobs()); } catch (e) { setMessage(e instanceof Error ? e.message : 'Could not load your jobs'); }
+  }
+  async function run() {
+    setRunning(true);
+    setMessage('Searching, then preparing your applications. This can take a minute…');
+    try {
+      const response = await fetch('/api/jobs/run', { method: 'POST' });
+      const result = await response.json().catch(() => ({ error: 'The search took too long. Anything already found is listed below.' }));
+      if (!response.ok) throw new Error(result.error);
+      setMessage([
+        `Checked ${result.candidates} of ${result.fetched} posts and found ${result.processed} new matches: ${result.direct} by email or Reddit message, ${result.website} through a website.`,
+        result.applied ? `Applied to ${result.applied} for you.` : '',
+        result.failed ? `${result.failed} posts could not be read and will be tried again.` : '',
+        ...(result.notices || []).map((n: string) => `${n}.`),
+      ].filter(Boolean).join(' '));
+    } catch (e) { setMessage(e instanceof Error ? e.message : 'Search failed'); }
+    await reload();
+    setRunning(false);
+    await prepareRest();
+  }
+  /** The search has a time limit, so the browser asks for the applications it did not get to. */
+  async function prepareRest() {
+    const waiting = (await fetchJobs().catch(() => [])).filter(j => j.kit && !j.kit.built && tabOf(j.status) === 'open').slice(0, 3); // each one uses a Gemini request; the rest have a Prepare button
+    await runPool(waiting, 3, Infinity, async job => { await fetch(`/api/jobs/${job.id}/kit`, { method: 'POST' }).catch(() => null); await reload(); });
+  }
+  async function setStatus(id: string, status: JobStatus) {
+    const { data, error } = await createClient().from('job_matches').update({ status }).eq('id', id).select('id');
+    if (error || !data?.length) setMessage(error?.message || 'The change was not saved'); else await reload();
+  }
+
+  const shown = (jobs || []).filter(j => tabOf(j.status) === tab);
+  return <div className="max-w-4xl mx-auto p-6">
+    <div className="flex justify-between items-center gap-3">
+      <h1 className="text-3xl font-bold">Job matches</h1>
+      <button onClick={run} disabled={running} className="bg-[#214e3f] text-white rounded-md px-4 py-2 disabled:opacity-50">{running ? 'Searching…' : 'Find jobs now'}</button>
+    </div>
+    {message && <p className="my-4 text-sm" role="status">{message}</p>}
+    <div className="flex gap-2 my-5" role="group" aria-label="Filter jobs">{(Object.keys(TABS) as Tab[]).map(t => <button key={t} type="button" aria-pressed={tab === t} onClick={() => setTab(t)} className={`rounded-full px-4 py-1.5 text-sm border ${tab === t ? 'bg-[#e4f0dc] border-[#b9d3ad] font-semibold' : 'border-[#dfe6dd]'}`}>{TABS[t]} ({(jobs || []).filter(j => tabOf(j.status) === t).length})</button>)}</div>
+    {!jobs && <p>Loading…</p>}
+    {jobs && !shown.length && <p className="text-sm">{tab === 'open' ? 'No open matches. Save your resume and preferences, then search.' : 'Nothing here yet.'}</p>}
+    <div className="space-y-4">{shown.map(job => <JobCard key={job.id} job={job} open={job.id === focus} applyBlocker={applyBlocker} applyFrom={applyFrom} googleDrafts={googleDrafts} onChange={reload} onStatus={setStatus} />)}</div>
+  </div>;
 }

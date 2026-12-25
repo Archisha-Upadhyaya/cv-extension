@@ -1,3 +1,4 @@
+import { deniedMessage, isAdmin, isApproved } from '@/lib/access';
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 export async function proxy(request: NextRequest) {
@@ -13,7 +14,15 @@ export async function proxy(request: NextRequest) {
     },
   });
   const { data: { user } } = await supabase.auth.getUser();
-  if (!user) { const url = request.nextUrl.clone(); url.pathname = '/login'; return NextResponse.redirect(url); }
-  return response;
+  const { pathname } = request.nextUrl;
+  const isDashboard = pathname.startsWith('/dashboard');
+  const allowed = !!user && isApproved(user);
+  const target = isDashboard
+    ? !user ? '/login' : !allowed ? `/login?message=${encodeURIComponent(deniedMessage(user))}` : pathname.startsWith('/dashboard/admin') && !isAdmin(user) ? '/dashboard' : null
+    : allowed && !request.nextUrl.search ? '/dashboard' : null;
+  if (!target) return response;
+  const redirect = NextResponse.redirect(new URL(target, request.url));
+  response.cookies.getAll().forEach(cookie => redirect.cookies.set(cookie)); // keep refreshed session cookies
+  return redirect;
 }
-export const config = { matcher: ['/dashboard/:path*'] };
+export const config = { matcher: ['/', '/login', '/dashboard/:path*'] };

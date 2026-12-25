@@ -16,6 +16,7 @@ export default function LoginPage({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [isSignup, setIsSignup] = useState(false);
   const [message, setMessage] = useState(resolvedParams?.message || '');
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -38,7 +39,7 @@ export default function LoginPage({
         if (data.session) {
           await supabase.auth.setSession(data.session);
         }
-        router.push('/dashboard/profile');
+        router.push('/dashboard');
         router.refresh();
       }
     } catch {
@@ -47,7 +48,7 @@ export default function LoginPage({
     setLoading(false);
   };
 
-  const handleSignup = async (e: React.MouseEvent) => {
+  const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setMessage('');
@@ -62,12 +63,15 @@ export default function LoginPage({
 
       if (!res.ok) {
         setMessage(data.error || 'Signup failed');
+      } else if (!data.session) {
+        setIsSignup(false);
+        setMessage('If this is a new account, check your email for a confirmation link. The owner then has to approve your account before you can sign in. If you already have an account, sign in or use Forgot password.');
       } else {
         // Hydrate the client-side session immediately after signup
         if (data.session) {
           await supabase.auth.setSession(data.session);
         }
-        router.push('/dashboard/profile');
+        router.push('/dashboard');
         router.refresh();
       }
     } catch {
@@ -76,69 +80,59 @@ export default function LoginPage({
     setLoading(false);
   };
 
+  const handlePasswordReset = async () => {
+    if (!email || !/^\S+@\S+\.\S+$/.test(email)) {
+      setMessage('Enter your email address above first.');
+      return;
+    }
+    setLoading(true);
+    setMessage('');
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: `${window.location.origin}/auth/callback?next=/reset-password`,
+      });
+      setMessage(error ? error.message : 'If an account exists for this email, a password reset link has been sent. Check your spam folder too.');
+    } catch {
+      setMessage('Could not request a reset link. Please try again.');
+    }
+    setLoading(false);
+  };
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gray-50 dark:bg-zinc-950 p-4">
-      <div className="w-full max-w-md bg-white dark:bg-zinc-900 rounded-xl shadow p-8">
-        <h1 className="text-2xl font-bold text-center text-gray-900 dark:text-white mb-6">
-          Career Autopilot
-        </h1>
-        
-        <form className="flex flex-col gap-4" onSubmit={handleLogin}>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1" htmlFor="email">
-              Email
-            </label>
-            <input
-              className="w-full px-4 py-2 border rounded-md dark:bg-zinc-800 dark:border-zinc-700 dark:text-white"
-              name="email"
-              placeholder="you@example.com"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-            />
+    <main className="login-shell">
+      <section className="login-story" aria-label="About Career Autopilot">
+        <div className="story-grid" />
+        <div className="brand"><span className="brand-mark">✳</span><span>career<span className="brand-light">autopilot</span></span></div>
+        <div className="story-content">
+          <div className="eyebrow"><span /> YOUR NEXT CHAPTER STARTS HERE</div>
+          <h1>Make your next<br /><em>move matter.</em></h1>
+          <p className="story-description">Less time searching. More time becoming. Your career journey, with a little more momentum.</p>
+          <div className="journey-card">
+            <div className="journey-icon">↗</div>
+            <div><strong>Built for your next step</strong><p>Keep your profile and job search in one place.</p></div>
+            <span className="journey-arrow">→</span>
           </div>
-          
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1" htmlFor="password">
-              Password
-            </label>
-            <input
-              className="w-full px-4 py-2 border rounded-md dark:bg-zinc-800 dark:border-zinc-700 dark:text-white"
-              type="password"
-              name="password"
-              placeholder="••••••••"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
-          </div>
-
-          <div className="mt-4 flex flex-col gap-3">
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded transition-colors disabled:opacity-50"
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={handleSignup}
-              disabled={loading}
-              className="w-full border border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-zinc-800 text-gray-800 dark:text-gray-200 font-bold py-2 px-4 rounded transition-colors disabled:opacity-50"
-            >
-              Sign Up
-            </button>
-          </div>
-
-          {message && (
-            <p className="mt-4 p-4 text-sm bg-blue-50 dark:bg-blue-900/30 text-blue-800 dark:text-blue-300 rounded text-center">
-              {message}
-            </p>
-          )}
-        </form>
-      </div>
-    </div>
+        </div>
+        <div className="story-footer"><span>MADE FOR YOUR AMBITION</span><span>✳ &nbsp; CAREER AUTOPILOT</span></div>
+      </section>
+      <section className="login-panel">
+        <div className="panel-top">YOUR CAREER, IN MOTION <span>✳</span></div>
+        <div className="login-content">
+          <div className="form-icon">↗</div>
+          <div className="form-kicker">WELCOME TO CAREER AUTOPILOT</div>
+          <h2>{isSignup ? 'Get started.' : 'Welcome back.'}</h2>
+          <p className="form-intro">{isSignup ? 'Create an account to start your next chapter.' : 'Sign in to pick up where you left off.'}</p>
+          <form className="login-form" onSubmit={isSignup ? handleSignup : handleLogin}>
+            <div className="field"><label htmlFor="email">Email address</label><input id="email" name="email" placeholder="you@example.com" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></div>
+            <div className="field"><label htmlFor="password">Password</label><input id="password" name="password" placeholder="Enter your password" type="password" autoComplete={isSignup ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)} required /></div>
+            {!isSignup && <div className="signup-prompt" style={{ textAlign: 'right', margin: '-8px 0 16px' }}><button type="button" onClick={handlePasswordReset} disabled={loading}>Forgot password?</button></div>}
+            <button type="submit" disabled={loading} className="primary-button">{loading ? 'Please wait…' : isSignup ? 'Create account' : 'Sign in'} <span>→</span></button>
+            <div className="signup-prompt">{isSignup ? 'Already have an account? ' : 'New here? '}<button type="button" onClick={() => { setIsSignup(!isSignup); setMessage(''); }} disabled={loading}>{isSignup ? 'Sign in' : 'Create an account'} <span>↗</span></button></div>
+            {message && <p className="form-message" role="status">{message}</p>}
+          </form>
+        </div>
+        <div className="panel-footer">A LITTLE HELP FOR YOUR BIG NEXT MOVE. <span>© CAREER AUTOPILOT</span></div>
+      </section>
+    </main>
   );
 }
